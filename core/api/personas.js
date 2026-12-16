@@ -7,6 +7,7 @@ module.exports = async function (fastify, opts) {
     const personasDir = path.join(ROOT_DATA_DIR, DEFAULT_USER, 'personas');
     const orderFile = path.join(ROOT_DATA_DIR, DEFAULT_USER, 'personas_order.json');
     const oldDbFile = path.join(ROOT_DATA_DIR, DEFAULT_USER, 'personas_db.json');
+    const personasMediaDir = path.join(ROOT_DATA_DIR, DEFAULT_USER, 'personas_media');
 
     // Кэш в оперативной памяти для мгновенного ответа
     let personasCache = null;
@@ -16,10 +17,13 @@ module.exports = async function (fastify, opts) {
         return path.basename(String(name).trim()).replace(/[<>:"/\\|?*]/g, '_');
     };
 
+    const getPersonaMediaDir = (personaId) => path.join(personasMediaDir, sanitizeFilename(personaId));
+
     // Подготовка директорий и автоматическая миграция
     const ensureFoldersAndMigrate = async () => {
         try { await fs.access(avatarsDir); } catch { await fs.mkdir(avatarsDir, { recursive: true }); }
         try { await fs.access(personasDir); } catch { await fs.mkdir(personasDir, { recursive: true }); }
+        try { await fs.access(personasMediaDir); } catch { await fs.mkdir(personasMediaDir, { recursive: true }); }
 
         // ПРОВЕРКА И РАЗРЕЗКА СТАРОГО МОНОЛИТА
         try {
@@ -114,11 +118,36 @@ module.exports = async function (fastify, opts) {
     // Получение списка персон
     fastify.get('/personas', async (request, reply) => {
         const personas = await getPersonasData();
-        return personas.map(p => ({
-            ...p,
-            avatarUrl: p.filename && p.filename.trim() !== ''
-                ? `/data/${DEFAULT_USER}/avatars/${encodeURIComponent(p.filename)}`
-                : ''
+        return await Promise.all(personas.map(async (p) => {
+            const safeId = sanitizeFilename(p.id);
+            const mediaDir = getPersonaMediaDir(p.id);
+            let mediaFilesSet = new Set();
+            try {
+                const mFiles = await fs.readdir(mediaDir);
+                mediaFilesSet = new Set(mFiles);
+            } catch (e) { }
+
+            const fullAvatarUrl = (p.fullFilename && mediaFilesSet.has(p.fullFilename))
+                ? `/data/${DEFAULT_USER}/personas_media/${encodeURIComponent(safeId)}/${encodeURIComponent(p.fullFilename)}`
+                : '';
+
+            const gallery = Array.isArray(p.gallery)
+                ? p.gallery
+                    .filter(item => item && item.filename && mediaFilesSet.has(item.filename))
+                    .map(item => ({
+                        ...item,
+                        url: `/data/${DEFAULT_USER}/personas_media/${encodeURIComponent(safeId)}/${encodeURIComponent(item.filename)}`
+                    }))
+                : [];
+
+            return {
+                ...p,
+                avatarUrl: p.filename && p.filename.trim() !== ''
+                    ? `/data/${DEFAULT_USER}/avatars/${encodeURIComponent(p.filename)}`
+                    : '',
+                fullAvatarUrl,
+                gallery
+            };
         }));
     });
 
@@ -238,6 +267,9 @@ module.exports = async function (fastify, opts) {
             try { 
                 await fs.unlink(path.join(personasDir, `${targetId}.json`)); 
             } catch (e) {}
+            try {
+                await fs.rm(getPersonaMediaDir(targetId), { recursive: true, force: true });
+            } catch (e) {}
         }
 
         const filtered = personas.filter(p => p.id !== targetId);
@@ -264,6 +296,61 @@ module.exports = async function (fastify, opts) {
             };
         } catch (err) {
             return { success: false, error: err.message };
+        }
+    });
+
+    fastify.post('/personas/media/:id', async (request, reply) => {
+        const safeId = sanitizeFilename(request.params.id);
+        if (!safeId) return reply.code(400).send({ success: false, error: 'Invalid ID' });
+
+        const mediaDir = getPersonaMediaDir(safeId);
+        try { await fs.access(mediaDir); } catch { await fs.mkdir(mediaDir, { recursive: true }); }
+
+        const data = await request.file();
+        if (!data) return reply.code(400).send({ success: false, error: 'Файл не передан' });
+
+        let ext = path.extname(data.filename || '').toLowerCase();
+        if (!ext || ext.length > 6) ext = '.png';
+
+        const savedFilename = `media_${Date.now()}_${Math.random().toString(36).slice(2, 7)}${ext}`;
+        const buffer = await data.toBuffer();
+        await fs.writeFile(path.join(mediaDir, savedFilename), buffer);
+
+        return {
+            success: true,
+            filename: savedFilename,
+            url: `/data/${DEFAULT_USER}/personas_media/${encodeURIComponent(safeId)}/${encodeURIComponent(savedFilename)}?v=${Date.now()}`
+        };
+    });
+
+    fastify.delete('/personas/media/:id/:filename', async (request) => {
+        const safeId = sanitizeFilename(request.params.id);
+        const safeFile = sanitizeFilename(request.params.filename);
+        if (!safeId || !safeFile) return { success: false };
+
+        try {
+            await fs.unlink(path.join(getPersonaMediaDir(safeId), safeFile));
+            return { success: true };
+        } catch (e) {
+            return { success: e.code === 'ENOENT' };
+        }
+    });
+
+    fastify.post('/personas/copy_media', async (request) => {
+        const { sourceId, destId } = request.body || {};
+        const safeSrc = sanitizeFilename(sourceId);
+        const safeDst = sanitizeFilename(destId);
+        if (!safeSrc || !safeDst) return { success: false };
+
+        const srcDir = getPersonaMediaDir(safeSrc);
+        const dstDir = getPersonaMediaDir(safeDst);
+
+        try {
+            await fs.access(srcDir);
+            await fs.cp(srcDir, dstDir, { recursive: true });
+            return { success: true };
+        } catch (e) {
+            return { success: false };
         }
     });
 };

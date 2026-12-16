@@ -7,14 +7,36 @@ module.exports = async function (fastify, opts) {
     const avatarsDir = path.join(ROOT_DATA_DIR, DEFAULT_USER, 'characters');
     const charsDataDir = path.join(ROOT_DATA_DIR, DEFAULT_USER, 'characters_data');
     const orderFile = path.join(ROOT_DATA_DIR, DEFAULT_USER, 'characters_order.json');
+    const groupsFile = path.join(ROOT_DATA_DIR, DEFAULT_USER, 'character_groups.json');
     const oldDbFile = path.join(ROOT_DATA_DIR, DEFAULT_USER, 'characters_db.json');
 
     let charactersCache = null;
+    let groupsCache = null;
+
+    const getGroupsData = async () => {
+        if (groupsCache) return groupsCache;
+        try {
+            const raw = await fs.readFile(groupsFile, 'utf8');
+            const parsed = JSON.parse(raw);
+            groupsCache = Array.isArray(parsed) ? parsed : [];
+        } catch (e) {
+            groupsCache = [];
+        }
+        return groupsCache;
+    };
+
+    const saveGroupsData = async (groups) => {
+        groupsCache = Array.isArray(groups) ? groups : [];
+        await fs.writeFile(groupsFile, JSON.stringify(groupsCache, null, 4), 'utf8');
+        return groupsCache;
+    };
 
     const sanitizeFilename = (name) => {
         if (!name) return '';
         return path.basename(String(name).trim()).replace(/[<>:"/\\|?*]/g, '_');
     };
+
+    const getCharMediaDir = (charId) => path.join(avatarsDir, sanitizeFilename(charId), 'media');
 
     const ensureFoldersAndMigrate = async () => {
         try { await fs.access(avatarsDir); } catch { await fs.mkdir(avatarsDir, { recursive: true }); }
@@ -110,14 +132,35 @@ module.exports = async function (fastify, opts) {
         }
         const diskFilesSet = new Set(diskFiles);
 
-        return chars.map(c => {
+        return await Promise.all(chars.map(async (c) => {
             const hasAvatar = c.filename && diskFilesSet.has(c.filename);
             const actualUrl = hasAvatar
                 ? `/data/${DEFAULT_USER}/characters/${encodeURIComponent(c.filename)}`
                 : '';
 
-            return { ...c, avatarUrl: actualUrl };
-        });
+            const safeCharId = sanitizeFilename(c.id);
+            const mediaDir = getCharMediaDir(c.id);
+            let mediaFilesSet = new Set();
+            try {
+                const mFiles = await fs.readdir(mediaDir);
+                mediaFilesSet = new Set(mFiles);
+            } catch (e) { }
+
+            const fullAvatarUrl = (c.fullFilename && mediaFilesSet.has(c.fullFilename))
+                ? `/data/${DEFAULT_USER}/characters/${encodeURIComponent(safeCharId)}/media/${encodeURIComponent(c.fullFilename)}`
+                : '';
+
+            const gallery = Array.isArray(c.gallery)
+                ? c.gallery
+                    .filter(item => item && item.filename && mediaFilesSet.has(item.filename))
+                    .map(item => ({
+                        ...item,
+                        url: `/data/${DEFAULT_USER}/characters/${encodeURIComponent(safeCharId)}/media/${encodeURIComponent(item.filename)}`
+                    }))
+                : [];
+
+            return { ...c, avatarUrl: actualUrl, fullAvatarUrl, gallery };
+        }));
     });
 
     fastify.post('/characters/sync', async (request) => {
@@ -231,11 +274,29 @@ module.exports = async function (fastify, opts) {
                 }
             }
             try { await fs.unlink(path.join(charsDataDir, `${targetId}.json`)); } catch (e) { }
+            try { await fs.rm(getCharMediaDir(targetId), { recursive: true, force: true }); } catch (e) { }
         }
 
         const filtered = chars.filter(c => c.id !== targetId);
         await fs.writeFile(orderFile, JSON.stringify(filtered.map(c => c.id), null, 4), 'utf8');
         charactersCache = filtered;
+
+        const groups = await getGroupsData();
+        let groupsChanged = false;
+        const nextGroups = groups.map(g => {
+            if (!Array.isArray(g.charIds) || !g.charIds.includes(targetId)) return g;
+            groupsChanged = true;
+            const nextIds = g.charIds.filter(id => id !== targetId);
+            return {
+                ...g,
+                charIds: nextIds,
+                coverCharId: g.coverCharId === targetId ? (nextIds[0] || '') : g.coverCharId
+            };
+        });
+        if (groupsChanged) {
+            await saveGroupsData(nextGroups);
+        }
+
         return { success: true };
     });
 
@@ -285,5 +346,71 @@ module.exports = async function (fastify, opts) {
         } catch (err) {
             return { success: false, error: err.message };
         }
+    });
+
+    fastify.post('/characters/media/:id', async (request, reply) => {
+        const safeCharId = sanitizeFilename(request.params.id);
+        if (!safeCharId) return reply.code(400).send({ success: false, error: 'Invalid ID' });
+
+        const mediaDir = getCharMediaDir(safeCharId);
+        try { await fs.access(mediaDir); } catch { await fs.mkdir(mediaDir, { recursive: true }); }
+
+        const data = await request.file();
+        if (!data) return reply.code(400).send({ success: false, error: 'Файл не передан' });
+
+        let ext = path.extname(data.filename || '').toLowerCase();
+        if (!ext || ext.length > 6) ext = '.png';
+
+        const savedFilename = `media_${Date.now()}_${Math.random().toString(36).slice(2, 7)}${ext}`;
+        const buffer = await data.toBuffer();
+        await fs.writeFile(path.join(mediaDir, savedFilename), buffer);
+
+        return {
+            success: true,
+            filename: savedFilename,
+            url: `/data/${DEFAULT_USER}/characters/${encodeURIComponent(safeCharId)}/media/${encodeURIComponent(savedFilename)}?v=${Date.now()}`
+        };
+    });
+
+    fastify.delete('/characters/media/:id/:filename', async (request) => {
+        const safeCharId = sanitizeFilename(request.params.id);
+        const safeFile = sanitizeFilename(request.params.filename);
+        if (!safeCharId || !safeFile) return { success: false };
+
+        try {
+            await fs.unlink(path.join(getCharMediaDir(safeCharId), safeFile));
+            return { success: true };
+        } catch (e) {
+            return { success: e.code === 'ENOENT' };
+        }
+    });
+
+    fastify.post('/characters/copy_media', async (request) => {
+        const { sourceId, destId } = request.body || {};
+        const safeSrc = sanitizeFilename(sourceId);
+        const safeDst = sanitizeFilename(destId);
+        if (!safeSrc || !safeDst) return { success: false };
+
+        const srcDir = getCharMediaDir(safeSrc);
+        const dstDir = getCharMediaDir(safeDst);
+
+        try {
+            await fs.access(srcDir);
+            await fs.cp(srcDir, dstDir, { recursive: true });
+            return { success: true };
+        } catch (e) {
+            return { success: false };
+        }
+    });
+
+    fastify.get('/character_groups', async () => {
+        return await getGroupsData();
+    });
+
+    fastify.post('/character_groups', async (request) => {
+        const incoming = request.body;
+        if (!Array.isArray(incoming)) return { success: false };
+        await saveGroupsData(incoming);
+        return { success: true };
     });
 };
