@@ -7,10 +7,30 @@ module.exports = async function (fastify, opts) {
     const personasDir = path.join(ROOT_DATA_DIR, DEFAULT_USER, 'personas');
     const orderFile = path.join(ROOT_DATA_DIR, DEFAULT_USER, 'personas_order.json');
     const oldDbFile = path.join(ROOT_DATA_DIR, DEFAULT_USER, 'personas_db.json');
+    const groupsFile = path.join(ROOT_DATA_DIR, DEFAULT_USER, 'persona_groups.json');
     const personasMediaDir = path.join(ROOT_DATA_DIR, DEFAULT_USER, 'personas_media');
 
     // Кэш в оперативной памяти для мгновенного ответа
     let personasCache = null;
+    let groupsCache = null;
+
+    const getGroupsData = async () => {
+        if (groupsCache) return groupsCache;
+        try {
+            const raw = await fs.readFile(groupsFile, 'utf8');
+            const parsed = JSON.parse(raw);
+            groupsCache = Array.isArray(parsed) ? parsed : [];
+        } catch (e) {
+            groupsCache = [];
+        }
+        return groupsCache;
+    };
+
+    const saveGroupsData = async (groups) => {
+        groupsCache = Array.isArray(groups) ? groups : [];
+        await fs.writeFile(groupsFile, JSON.stringify(groupsCache, null, 4), 'utf8');
+        return groupsCache;
+    };
 
     const sanitizeFilename = (name) => {
         if (!name) return '';
@@ -119,26 +139,40 @@ module.exports = async function (fastify, opts) {
     fastify.get('/personas', async (request, reply) => {
         const personas = await getPersonasData();
         return await Promise.all(personas.map(async (p) => {
-            const safeId = sanitizeFilename(p.id);
-            const mediaDir = getPersonaMediaDir(p.id);
-            let mediaFilesSet = new Set();
-            try {
-                const mFiles = await fs.readdir(mediaDir);
-                mediaFilesSet = new Set(mFiles);
-            } catch (e) { }
+            const mediaFilesCache = new Map();
+            const hasMediaFile = async (ownerId, fname) => {
+                if (!fname) return false;
+                const safeOwner = sanitizeFilename(ownerId || p.id);
+                if (!mediaFilesCache.has(safeOwner)) {
+                    try {
+                        const mFiles = await fs.readdir(getPersonaMediaDir(safeOwner));
+                        mediaFilesCache.set(safeOwner, new Set(mFiles));
+                    } catch (e) {
+                        mediaFilesCache.set(safeOwner, new Set());
+                    }
+                }
+                return mediaFilesCache.get(safeOwner).has(fname);
+            };
 
-            const fullAvatarUrl = (p.fullFilename && mediaFilesSet.has(p.fullFilename))
-                ? `/data/${DEFAULT_USER}/personas_media/${encodeURIComponent(safeId)}/${encodeURIComponent(p.fullFilename)}`
+            const fullOwnerId = sanitizeFilename(p.fullOwnerId || p.id);
+            const fullAvatarUrl = (p.fullFilename && await hasMediaFile(fullOwnerId, p.fullFilename))
+                ? `/data/${DEFAULT_USER}/personas_media/${encodeURIComponent(fullOwnerId)}/${encodeURIComponent(p.fullFilename)}`
                 : '';
 
-            const gallery = Array.isArray(p.gallery)
-                ? p.gallery
-                    .filter(item => item && item.filename && mediaFilesSet.has(item.filename))
-                    .map(item => ({
-                        ...item,
-                        url: `/data/${DEFAULT_USER}/personas_media/${encodeURIComponent(safeId)}/${encodeURIComponent(item.filename)}`
-                    }))
-                : [];
+            const gallery = [];
+            if (Array.isArray(p.gallery)) {
+                for (const item of p.gallery) {
+                    if (!item || !item.filename) continue;
+                    const itemOwnerId = sanitizeFilename(item.ownerId || p.id);
+                    if (await hasMediaFile(itemOwnerId, item.filename)) {
+                        gallery.push({
+                            ...item,
+                            ownerId: itemOwnerId,
+                            url: `/data/${DEFAULT_USER}/personas_media/${encodeURIComponent(itemOwnerId)}/media_placeholder`.replace('/media_placeholder', `/${encodeURIComponent(item.filename)}`)
+                        });
+                    }
+                }
+            }
 
             return {
                 ...p,
@@ -203,12 +237,18 @@ module.exports = async function (fastify, opts) {
 
         await ensureFoldersAndMigrate();
         const current = await getPersonasData();
-        const filenameMap = new Map(current.map((p, idx) => [p.filename, idx]));
+        const idMap = new Map(current.map((p, idx) => [p.id, idx]));
+        const filenameMap = new Map(current.filter(p => p.filename).map((p, idx) => [p.filename, current.indexOf(p)]));
         let isOrderChanged = false;
 
         for (const newItem of importedData) {
+            if (!newItem) continue;
             let targetObj = newItem;
-            if (newItem.filename && filenameMap.has(newItem.filename)) {
+            if (newItem.id && idMap.has(newItem.id)) {
+                const idx = idMap.get(newItem.id);
+                targetObj = { ...current[idx], ...newItem };
+                current[idx] = targetObj;
+            } else if (newItem.filename && filenameMap.has(newItem.filename)) {
                 const idx = filenameMap.get(newItem.filename);
                 targetObj = { ...current[idx], ...newItem };
                 current[idx] = targetObj;
@@ -256,10 +296,12 @@ module.exports = async function (fastify, opts) {
         const targetId = request.params.id;
         const personas = await getPersonasData();
         const target = personas.find(p => p.id === targetId);
+        const filtered = personas.filter(p => p.id !== targetId);
+        const groups = await getGroupsData();
 
         if (target) {
             if (target.filename) {
-                const isAvatarShared = personas.some(p => p.id !== targetId && p.filename === target.filename);
+                const isAvatarShared = filtered.some(p => p.filename === target.filename);
                 if (!isAvatarShared) {
                     try { await fs.unlink(path.join(avatarsDir, target.filename)); } catch (e) {}
                 }
@@ -267,14 +309,62 @@ module.exports = async function (fastify, opts) {
             try { 
                 await fs.unlink(path.join(personasDir, `${targetId}.json`)); 
             } catch (e) {}
-            try {
-                await fs.rm(getPersonaMediaDir(targetId), { recursive: true, force: true });
-            } catch (e) {}
+
+            const safeTargetId = sanitizeFilename(targetId);
+            const protectedFiles = new Set();
+            filtered.forEach(p => {
+                if (p.fullFilename && sanitizeFilename(p.fullOwnerId || p.id) === safeTargetId) {
+                    protectedFiles.add(p.fullFilename);
+                }
+                (p.gallery || []).forEach(item => {
+                    if (item?.filename && sanitizeFilename(item.ownerId || p.id) === safeTargetId) {
+                        protectedFiles.add(item.filename);
+                    }
+                });
+            });
+            groups.forEach(g => {
+                (g.gallery || []).forEach(item => {
+                    if (item?.filename && sanitizeFilename(item.ownerId) === safeTargetId) {
+                        protectedFiles.add(item.filename);
+                    }
+                });
+            });
+
+            if (protectedFiles.size === 0) {
+                try {
+                    await fs.rm(getPersonaMediaDir(targetId), { recursive: true, force: true });
+                } catch (e) {}
+            } else {
+                try {
+                    const mediaDir = getPersonaMediaDir(targetId);
+                    const files = await fs.readdir(mediaDir);
+                    for (const f of files) {
+                        if (!protectedFiles.has(f)) {
+                            try { await fs.unlink(path.join(mediaDir, f)); } catch (e) {}
+                        }
+                    }
+                } catch (e) {}
+            }
         }
 
-        const filtered = personas.filter(p => p.id !== targetId);
         await fs.writeFile(orderFile, JSON.stringify(filtered.map(p => p.id), null, 4), 'utf8');
         personasCache = filtered;
+
+        let groupsChanged = false;
+        const nextGroups = groups.map(g => {
+            if (!Array.isArray(g.personaIds) || !g.personaIds.includes(targetId)) return g;
+            groupsChanged = true;
+            const nextIds = g.personaIds.filter(id => id !== targetId);
+            return {
+                ...g,
+                personaIds: nextIds,
+                coverPersonaId: g.coverPersonaId === targetId ? (nextIds[0] || '') : g.coverPersonaId
+            };
+        });
+        if (groupsChanged) {
+            await saveGroupsData(nextGroups);
+        }
+
         return { success: true };
     });
 
@@ -352,5 +442,77 @@ module.exports = async function (fastify, opts) {
         } catch (e) {
             return { success: false };
         }
+    });
+
+    fastify.get('/persona_groups', async () => {
+        const groups = await getGroupsData();
+        const personas = await getPersonasData();
+        const personaMap = new Map(personas.map(p => [p.id, p]));
+        let needsSave = false;
+
+        const mediaFilesCache = new Map();
+        const hasMediaFile = async (ownerId, fname) => {
+            if (!ownerId || !fname) return false;
+            const safeOwner = sanitizeFilename(ownerId);
+            if (!mediaFilesCache.has(safeOwner)) {
+                try {
+                    const mFiles = await fs.readdir(getPersonaMediaDir(safeOwner));
+                    mediaFilesCache.set(safeOwner, new Set(mFiles));
+                } catch (e) {
+                    mediaFilesCache.set(safeOwner, new Set());
+                }
+            }
+            return mediaFilesCache.get(safeOwner).has(fname);
+        };
+
+        const hydrated = await Promise.all(groups.map(async (g) => {
+            let rawGallery = g.gallery;
+            if (!Array.isArray(rawGallery)) {
+                rawGallery = [];
+                const seen = new Set();
+                (g.personaIds || []).forEach(pId => {
+                    const p = personaMap.get(pId);
+                    if (!p || !Array.isArray(p.gallery)) return;
+                    p.gallery.forEach(item => {
+                        if (!item?.filename) return;
+                        const oId = item.ownerId || p.id;
+                        const key = `${oId}::${item.filename}`;
+                        if (!seen.has(key)) {
+                            seen.add(key);
+                            rawGallery.push({ ...item, ownerId: oId });
+                        }
+                    });
+                });
+                needsSave = true;
+            }
+
+            const validGallery = [];
+            for (const item of rawGallery) {
+                if (!item?.filename) continue;
+                const ownerId = sanitizeFilename(item.ownerId || g.coverPersonaId || g.personaIds?.[0] || '');
+                if (await hasMediaFile(ownerId, item.filename)) {
+                    validGallery.push({
+                        ...item,
+                        ownerId,
+                        url: `/data/${DEFAULT_USER}/personas_media/${encodeURIComponent(ownerId)}/${encodeURIComponent(item.filename)}`
+                    });
+                }
+            }
+
+            return { ...g, gallery: validGallery };
+        }));
+
+        if (needsSave) {
+            await saveGroupsData(hydrated);
+        }
+
+        return hydrated;
+    });
+
+    fastify.post('/persona_groups', async (request) => {
+        const incoming = request.body;
+        if (!Array.isArray(incoming)) return { success: false };
+        await saveGroupsData(incoming);
+        return { success: true };
     });
 };

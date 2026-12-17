@@ -168,6 +168,15 @@ module.exports = {
             payload.chat_template_kwargs = { enable_thinking: true };
         }
 
+        if (samplers.local_thinking === 'on') {
+            payload.include_reasoning = true;
+            payload.chat_template_kwargs = { ...(payload.chat_template_kwargs || {}), enable_thinking: true };
+        } else if (samplers.local_thinking === 'off') {
+            delete payload.reasoning_effort;
+            payload.include_reasoning = false;
+            payload.chat_template_kwargs = { ...(payload.chat_template_kwargs || {}), enable_thinking: false };
+        }
+
         // ==========================================
         // ДАТЧИКИ ДЛЯ КОНСОЛИ ШЛЮЗА
         // ==========================================

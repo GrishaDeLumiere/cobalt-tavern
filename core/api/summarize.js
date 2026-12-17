@@ -253,7 +253,9 @@ module.exports = async function (fastify, opts) {
             const duration = ((Date.now() - startTime) / 1000).toFixed(2) + 's';
             if (typeof addGatewayLog === 'function') {
                 addGatewayLog({
-                    model: (connection.model || connection.apiType) + ' [SUMMARIZE]',
+                    model: connection.model || connection.apiType,
+                    apiType: connection.apiType,
+                    kind: 'summarize',
                     status: '200 OK',
                     duration,
                     request: lastPayload,
@@ -274,7 +276,9 @@ module.exports = async function (fastify, opts) {
                 fastify.log.warn(`[SUMMARIZE] Генерация пересказа прервана пользователем.`);
                 if (typeof addGatewayLog === 'function') {
                     addGatewayLog({
-                        model: (connection?.model || connection?.apiType || 'unknown') + ' [SUMMARIZE]',
+                        model: connection?.model || connection?.apiType || 'unknown',
+                        apiType: connection?.apiType,
+                        kind: 'summarize',
                         status: '499 ABORTED',
                         duration,
                         request: lastPayload,
@@ -290,7 +294,9 @@ module.exports = async function (fastify, opts) {
             fastify.log.error(`[SUMMARIZE LLM ERROR]: ${error.message}`);
             if (typeof addGatewayLog === 'function') {
                 addGatewayLog({
-                    model: (connection?.model || connection?.apiType || 'unknown') + ' [SUMMARIZE]',
+                    model: connection?.model || connection?.apiType || 'unknown',
+                    apiType: connection?.apiType,
+                    kind: 'summarize',
                     status: '500 ERROR',
                     duration,
                     request: lastPayload,

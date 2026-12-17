@@ -180,6 +180,24 @@ const buildPrompt = async (payload) => {
         }
     } catch (e) { console.error('[BUILDER] Сбой чтения базы персонажей'); }
 
+    if (character && Array.isArray(character.clusters) && character.clusters.length > 0) {
+        const buckets = { charDescription: [], scenario: [], charPersonality: [], dialogueExamples: [] };
+        for (const cat of character.clusters) {
+            for (const item of (cat.items || [])) {
+                if (item.active === false) continue;
+                const txt = (item.text || '').trim();
+                if (!txt) continue;
+                const slot = item.anchorId || item.targetSlot || 'charDescription';
+                if (buckets[slot]) buckets[slot].push(txt);
+                else buckets.charDescription.push(txt);
+            }
+        }
+        character.description = buckets.charDescription.join('\n\n');
+        character.scenario = buckets.scenario.join('\n\n');
+        character.personality = buckets.charPersonality.join('\n\n');
+        character.mes_example = buckets.dialogueExamples.join('\n\n');
+    }
+
     let persona = null;
     const finalPersonaId = personaId || sysConfig?.activePersonaId;
     if (finalPersonaId) {
@@ -193,7 +211,18 @@ const buildPrompt = async (payload) => {
             } catch (err) { }
         }
 
-        if (persona && Array.isArray(persona.modules)) {
+        if (persona && Array.isArray(persona.clusters) && persona.clusters.length > 0) {
+            const parts = [];
+            for (const cat of persona.clusters) {
+                for (const item of (cat.items || [])) {
+                    if (item.active === false) continue;
+                    const txt = (item.text || '').trim();
+                    if (txt) parts.push(txt);
+                }
+            }
+            persona.text = parts.join('\n\n');
+            persona.description = persona.text;
+        } else if (persona && Array.isArray(persona.modules)) {
             const activeModules = persona.modules.filter(m =>
                 m.type !== 'category' &&
                 m.isEnabled !== false &&

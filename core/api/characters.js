@@ -138,26 +138,40 @@ module.exports = async function (fastify, opts) {
                 ? `/data/${DEFAULT_USER}/characters/${encodeURIComponent(c.filename)}`
                 : '';
 
-            const safeCharId = sanitizeFilename(c.id);
-            const mediaDir = getCharMediaDir(c.id);
-            let mediaFilesSet = new Set();
-            try {
-                const mFiles = await fs.readdir(mediaDir);
-                mediaFilesSet = new Set(mFiles);
-            } catch (e) { }
+            const mediaFilesCache = new Map();
+            const hasMediaFile = async (ownerId, fname) => {
+                if (!fname) return false;
+                const safeOwner = sanitizeFilename(ownerId || c.id);
+                if (!mediaFilesCache.has(safeOwner)) {
+                    try {
+                        const mFiles = await fs.readdir(getCharMediaDir(safeOwner));
+                        mediaFilesCache.set(safeOwner, new Set(mFiles));
+                    } catch (e) {
+                        mediaFilesCache.set(safeOwner, new Set());
+                    }
+                }
+                return mediaFilesCache.get(safeOwner).has(fname);
+            };
 
-            const fullAvatarUrl = (c.fullFilename && mediaFilesSet.has(c.fullFilename))
-                ? `/data/${DEFAULT_USER}/characters/${encodeURIComponent(safeCharId)}/media/${encodeURIComponent(c.fullFilename)}`
+            const fullOwnerId = sanitizeFilename(c.fullOwnerId || c.id);
+            const fullAvatarUrl = (c.fullFilename && await hasMediaFile(fullOwnerId, c.fullFilename))
+                ? `/data/${DEFAULT_USER}/characters/${encodeURIComponent(fullOwnerId)}/media/${encodeURIComponent(c.fullFilename)}`
                 : '';
 
-            const gallery = Array.isArray(c.gallery)
-                ? c.gallery
-                    .filter(item => item && item.filename && mediaFilesSet.has(item.filename))
-                    .map(item => ({
-                        ...item,
-                        url: `/data/${DEFAULT_USER}/characters/${encodeURIComponent(safeCharId)}/media/${encodeURIComponent(item.filename)}`
-                    }))
-                : [];
+            const gallery = [];
+            if (Array.isArray(c.gallery)) {
+                for (const item of c.gallery) {
+                    if (!item || !item.filename) continue;
+                    const itemOwnerId = sanitizeFilename(item.ownerId || c.id);
+                    if (await hasMediaFile(itemOwnerId, item.filename)) {
+                        gallery.push({
+                            ...item,
+                            ownerId: itemOwnerId,
+                            url: `/data/${DEFAULT_USER}/characters/${encodeURIComponent(itemOwnerId)}/media/${encodeURIComponent(item.filename)}`
+                        });
+                    }
+                }
+            }
 
             return { ...c, avatarUrl: actualUrl, fullAvatarUrl, gallery };
         }));
@@ -265,23 +279,56 @@ module.exports = async function (fastify, opts) {
         const targetId = request.params.id;
         const chars = await getCharactersData();
         const target = chars.find(c => c.id === targetId);
+        const filtered = chars.filter(c => c.id !== targetId);
+        const groups = await getGroupsData();
 
         if (target) {
             if (target.filename) {
-                const isAvatarShared = chars.some(c => c.id !== targetId && c.filename === target.filename);
+                const isAvatarShared = filtered.some(c => c.filename === target.filename);
                 if (!isAvatarShared) {
                     try { await fs.unlink(path.join(avatarsDir, target.filename)); } catch (e) { }
                 }
             }
             try { await fs.unlink(path.join(charsDataDir, `${targetId}.json`)); } catch (e) { }
-            try { await fs.rm(getCharMediaDir(targetId), { recursive: true, force: true }); } catch (e) { }
+
+            const safeTargetId = sanitizeFilename(targetId);
+            const protectedFiles = new Set();
+            filtered.forEach(c => {
+                if (c.fullFilename && sanitizeFilename(c.fullOwnerId || c.id) === safeTargetId) {
+                    protectedFiles.add(c.fullFilename);
+                }
+                (c.gallery || []).forEach(item => {
+                    if (item?.filename && sanitizeFilename(item.ownerId || c.id) === safeTargetId) {
+                        protectedFiles.add(item.filename);
+                    }
+                });
+            });
+            groups.forEach(g => {
+                (g.gallery || []).forEach(item => {
+                    if (item?.filename && sanitizeFilename(item.ownerId) === safeTargetId) {
+                        protectedFiles.add(item.filename);
+                    }
+                });
+            });
+
+            if (protectedFiles.size === 0) {
+                try { await fs.rm(getCharMediaDir(targetId), { recursive: true, force: true }); } catch (e) { }
+            } else {
+                try {
+                    const mediaDir = getCharMediaDir(targetId);
+                    const files = await fs.readdir(mediaDir);
+                    for (const f of files) {
+                        if (!protectedFiles.has(f)) {
+                            try { await fs.unlink(path.join(mediaDir, f)); } catch (e) { }
+                        }
+                    }
+                } catch (e) { }
+            }
         }
 
-        const filtered = chars.filter(c => c.id !== targetId);
         await fs.writeFile(orderFile, JSON.stringify(filtered.map(c => c.id), null, 4), 'utf8');
         charactersCache = filtered;
 
-        const groups = await getGroupsData();
         let groupsChanged = false;
         const nextGroups = groups.map(g => {
             if (!Array.isArray(g.charIds) || !g.charIds.includes(targetId)) return g;
@@ -404,7 +451,68 @@ module.exports = async function (fastify, opts) {
     });
 
     fastify.get('/character_groups', async () => {
-        return await getGroupsData();
+        const groups = await getGroupsData();
+        const chars = await getCharactersData();
+        const charMap = new Map(chars.map(c => [c.id, c]));
+        let needsSave = false;
+
+        const mediaFilesCache = new Map();
+        const hasMediaFile = async (ownerId, fname) => {
+            if (!ownerId || !fname) return false;
+            const safeOwner = sanitizeFilename(ownerId);
+            if (!mediaFilesCache.has(safeOwner)) {
+                try {
+                    const mFiles = await fs.readdir(getCharMediaDir(safeOwner));
+                    mediaFilesCache.set(safeOwner, new Set(mFiles));
+                } catch (e) {
+                    mediaFilesCache.set(safeOwner, new Set());
+                }
+            }
+            return mediaFilesCache.get(safeOwner).has(fname);
+        };
+
+        const hydrated = await Promise.all(groups.map(async (g) => {
+            let rawGallery = g.gallery;
+            if (!Array.isArray(rawGallery)) {
+                rawGallery = [];
+                const seen = new Set();
+                (g.charIds || []).forEach(cId => {
+                    const c = charMap.get(cId);
+                    if (!c || !Array.isArray(c.gallery)) return;
+                    c.gallery.forEach(item => {
+                        if (!item?.filename) return;
+                        const oId = item.ownerId || c.id;
+                        const key = `${oId}::${item.filename}`;
+                        if (!seen.has(key)) {
+                            seen.add(key);
+                            rawGallery.push({ ...item, ownerId: oId });
+                        }
+                    });
+                });
+                needsSave = true;
+            }
+
+            const validGallery = [];
+            for (const item of rawGallery) {
+                if (!item?.filename) continue;
+                const ownerId = sanitizeFilename(item.ownerId || g.coverCharId || g.charIds?.[0] || '');
+                if (await hasMediaFile(ownerId, item.filename)) {
+                    validGallery.push({
+                        ...item,
+                        ownerId,
+                        url: `/data/${DEFAULT_USER}/characters/${encodeURIComponent(ownerId)}/media/${encodeURIComponent(item.filename)}`
+                    });
+                }
+            }
+
+            return { ...g, gallery: validGallery };
+        }));
+
+        if (needsSave) {
+            await saveGroupsData(hydrated);
+        }
+
+        return hydrated;
     });
 
     fastify.post('/character_groups', async (request) => {

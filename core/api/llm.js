@@ -24,7 +24,7 @@ const addGatewayLog = (logData) => {
         timestamp: new Date().toLocaleTimeString(),
         ...logData
     });
-    if (apiLogs.length > 15) apiLogs.pop();
+    if (apiLogs.length > 25) apiLogs.pop();
 };
 
 const llmPlugin = async function (fastify, opts) {
@@ -72,6 +72,8 @@ const llmPlugin = async function (fastify, opts) {
 
             addGatewayLog({
                 model: model || apiType,
+                apiType,
+                kind: 'test',
                 status: '200 OK (TEST)',
                 duration,
                 request: result.rawRequest || { action: 'test_connection', model },
@@ -85,6 +87,8 @@ const llmPlugin = async function (fastify, opts) {
 
             addGatewayLog({
                 model: model || apiType,
+                apiType,
+                kind: 'test',
                 status: '500 ERROR (TEST)',
                 duration,
                 request: { action: 'test_connection', url, model },
@@ -175,6 +179,7 @@ const llmPlugin = async function (fastify, opts) {
                 samplers: {
                     ...samplerSettings,
                     reasoning_effort: activePreset?.reasoning_effort || 'auto',
+                    local_thinking: connection.apiType === 'custom' ? (activePreset?.local_thinking || 'auto') : 'auto',
                     reasoning_open_tag: openTag,
                     reasoning_close_tag: closeTag,
                     send_attachments: activePreset?.send_attachments !== false,
@@ -192,6 +197,8 @@ const llmPlugin = async function (fastify, opts) {
                     const duration = ((Date.now() - startTime) / 1000).toFixed(2) + 's';
                     addGatewayLog({
                         model: connection.model || connection.apiType,
+                        apiType: connection.apiType,
+                        kind: 'chat',
                         status: errorStatus || '200 OK',
                         duration,
                         request: rawRequest,
@@ -217,6 +224,11 @@ const llmPlugin = async function (fastify, opts) {
 
     fastify.get('/llm/logs', async (request, reply) => {
         return apiLogs;
+    });
+
+    fastify.delete('/llm/logs', async () => {
+        apiLogs.length = 0;
+        return { success: true };
     });
 };
 
