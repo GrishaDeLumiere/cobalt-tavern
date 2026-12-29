@@ -3,6 +3,7 @@ const fs = require('fs/promises');
 const path = require('path');
 const { ROOT_DATA_DIR, DEFAULT_USER } = require('../system/init');
 const { resolveTemplateVariables } = require('../system/syntaxEngine');
+const { applyCompiledCharacterClusters, applyCompiledPersonaClusters } = require('../system/characterResolver');
 
 module.exports = async function (fastify, opts) {
     fastify.post('/syntax/simulate', async (request, reply) => {
@@ -18,6 +19,7 @@ module.exports = async function (fastify, opts) {
             try {
                 const charPath = path.join(charsDataDir, `${charId}.json`);
                 character = JSON.parse(await fs.readFile(charPath, 'utf-8'));
+                applyCompiledCharacterClusters(character);
             } catch (e) {
                 console.error('[SYNTAX SIMULATOR] Ошибка чтения персонажа:', e.message);
             }
@@ -31,20 +33,7 @@ module.exports = async function (fastify, opts) {
                 persona = {};
             }
 
-            if (persona && Array.isArray(persona.modules)) {
-                const activeMods = persona.modules.filter(m =>
-                    m.type !== 'category' &&
-                    m.isEnabled !== false &&
-                    m.content &&
-                    m.content.trim() !== ''
-                );
-
-                if (activeMods.length > 0) {
-                    const modsText = activeMods.map(m => m.content.trim()).join('\n\n');
-                    persona.text = persona.text ? `${persona.text}\n\n${modsText}` : modsText;
-                    persona.description = persona.text;
-                }
-            }
+            applyCompiledPersonaClusters(persona);
         }
 
         const charName = character.name || 'System';

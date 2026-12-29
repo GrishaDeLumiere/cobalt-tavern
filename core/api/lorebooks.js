@@ -92,10 +92,10 @@ module.exports = async function (fastify, opts) {
     });
 
     fastify.post('/lorebooks/simulate', async (request, reply) => {
-        const { messages = [], charLorebookIds = [], globalLorebookIds = [], config = {}, character = null } = request.body;
+        const { messages = [], charLorebookIds = [], globalLorebookIds = [], config = {}, character = null, persona = null } = request.body;
 
         try {
-            const result = await scanLorebooks(messages, charLorebookIds, globalLorebookIds, config, character);
+            const result = await scanLorebooks(messages, charLorebookIds, globalLorebookIds, config, character, persona);
             return result;
         } catch (err) {
             fastify.log.error('[LORE SIMULATION ERROR]', err);

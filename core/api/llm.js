@@ -1,6 +1,7 @@
 // ФАЙЛ: server/api/llm.js
 const { buildPrompt } = require('../system/promptBuilder');
 const { getReasoningTags } = require('../system/thoughtEngine');
+const { resolveSamplerProfileForRequest } = require('./sampler_profiles');
 
 const openaiProvider = require('./providers/openai');
 const googleProvider = require('./providers/google');
@@ -122,6 +123,7 @@ const llmPlugin = async function (fastify, opts) {
         const {
             chatId, presetId, charId, personaId,
             connectionId, sysConfig, activePreset,
+            samplerProfileId, samplerProfile: clientSamplerProfile,
             chat: clientChat
         } = request.body;
         // 1. Добываем креды подключения из файла (connections.json)
@@ -142,6 +144,13 @@ const llmPlugin = async function (fastify, opts) {
         }
 
         try {
+            const resolvedSamplerProfile = clientSamplerProfile || await resolveSamplerProfileForRequest({
+                connectionId: connection.id,
+                model: connection.model,
+                explicitProfileId: samplerProfileId
+            });
+            const effectiveSamplerSource = resolvedSamplerProfile || activePreset || {};
+
             // 2. АКТИВИРУЕМ ЯДРО СБОРКИ ПРОМПТОВ
             const { messages, samplerSettings } = await buildPrompt({
                 chatId,
@@ -150,6 +159,7 @@ const llmPlugin = async function (fastify, opts) {
                 personaId,
                 sysConfig,
                 activePreset,
+                samplerProfile: resolvedSamplerProfile,
                 chatData: clientChat,
                 postProcessing: connection.postProcessing || 'none'
             });
@@ -162,8 +172,8 @@ const llmPlugin = async function (fastify, opts) {
             reply.raw.setHeader('Connection', 'keep-alive');
             reply.raw.flushHeaders();
 
-            const { openTag, closeTag } = getReasoningTags(activePreset);
-            const usePrefill = activePreset?.reasoning_prefill === true;
+            const { openTag, closeTag } = getReasoningTags(effectiveSamplerSource);
+            const usePrefill = effectiveSamplerSource?.reasoning_prefill === true;
 
             if (usePrefill) {
                 reply.raw.write(`data: ${JSON.stringify({ chunk: openTag + '\n' })}\n\n`);
@@ -175,19 +185,21 @@ const llmPlugin = async function (fastify, opts) {
                 url: connection.url,
                 key: connection.key,
                 model: connection.model,
+                apiType: connection.apiType,
                 messages: messages,
                 samplers: {
                     ...samplerSettings,
-                    reasoning_effort: activePreset?.reasoning_effort || 'auto',
-                    local_thinking: connection.apiType === 'custom' ? (activePreset?.local_thinking || 'auto') : 'auto',
+                    apiType: connection.apiType,
+                    reasoning_effort: effectiveSamplerSource?.reasoning_effort || 'auto',
+                    local_thinking: connection.apiType === 'custom' ? (effectiveSamplerSource?.local_thinking || 'auto') : 'auto',
                     reasoning_open_tag: openTag,
                     reasoning_close_tag: closeTag,
-                    send_attachments: activePreset?.send_attachments !== false,
-                    google_advanced_safety: activePreset?.google_advanced_safety === true,
-                    google_send_safety: activePreset?.google_send_safety !== false,
-                    single_turn_mode: activePreset?.single_turn_mode === true,
-                    native_system_prompt: activePreset?.native_system_prompt !== false,
-                    google_interactions_api: activePreset?.google_interactions_api === true
+                    send_attachments: effectiveSamplerSource?.send_attachments !== false,
+                    google_advanced_safety: effectiveSamplerSource?.google_advanced_safety === true,
+                    google_send_safety: effectiveSamplerSource?.google_send_safety !== false,
+                    single_turn_mode: effectiveSamplerSource?.single_turn_mode === true,
+                    native_system_prompt: effectiveSamplerSource?.native_system_prompt !== false,
+                    google_interactions_api: effectiveSamplerSource?.google_interactions_api === true
                 },
                 replyRaw: reply.raw,
                 prefillTag: usePrefill ? openTag : null,

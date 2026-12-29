@@ -101,6 +101,7 @@ const startSystem = async () => {
         fastify.register(require('./api/backgrounds'), { prefix: '/api' });
         fastify.register(require('./api/connections'), { prefix: '/api' });
         fastify.register(require('./api/ai_presets'), { prefix: '/api' });
+        fastify.register(require('./api/sampler_profiles'), { prefix: '/api' });
         fastify.register(require('./api/personas'), { prefix: '/api' });
         fastify.register(require('./api/characters'), { prefix: '/api' });
         fastify.register(require('./api/lorebooks'), { prefix: '/api' });

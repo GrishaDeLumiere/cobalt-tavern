@@ -29,6 +29,7 @@ const MIME_TYPES = {
 module.exports = async function (fastify, opts) {
     const userDir = path.join(ROOT_DATA_DIR, DEFAULT_USER);
     const settingsPath = path.join(userDir, 'settings.json');
+    const settingsBackupPath = path.join(userDir, 'settings.backup.json');
     const presetsPath = path.join(userDir, 'theme_presets.json');
     const regexPath = path.join(userDir, 'regex_rules.json');
     const tagsPath = path.join(userDir, 'tags_metadata.json');
@@ -56,9 +57,15 @@ module.exports = async function (fastify, opts) {
             settingsCache = JSON.parse(data);
             return settingsCache;
         } catch (err) {
-            // Если файла нет или он поврежден — возвращаем дефолт, спасая систему от краша
-            settingsCache = defaultSettings;
-            return defaultSettings;
+            try {
+                const backupRaw = await fs.readFile(settingsBackupPath, 'utf-8');
+                settingsCache = JSON.parse(backupRaw);
+                return settingsCache;
+            } catch {
+                // Если файла и бэкапа нет — возвращаем дефолт, спасая систему от краша
+                settingsCache = defaultSettings;
+                return defaultSettings;
+            }
         }
     });
 
@@ -66,6 +73,13 @@ module.exports = async function (fastify, opts) {
     fastify.post('/system/settings', async (request, reply) => {
         await ensureUserDirs();
         try {
+            try {
+                const prevRaw = await fs.readFile(settingsPath, 'utf-8');
+                const prevParsed = JSON.parse(prevRaw);
+                if (prevParsed && typeof prevParsed === 'object') {
+                    await writeJsonAtomic(settingsBackupPath, prevParsed);
+                }
+            } catch { }
             const newSettings = request.body || defaultSettings;
             settingsCache = newSettings;
             await writeJsonAtomic(settingsPath, newSettings);

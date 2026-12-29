@@ -245,7 +245,21 @@ module.exports = {
             }
         }
 
-        const safetySettingsArr = [
+        const interactionsSafetyArr = [
+            { type: "harassment", threshold: "off" },
+            { type: "hate_speech", threshold: "off" },
+            { type: "sexually_explicit", threshold: "off" },
+            { type: "dangerous_content", threshold: "off" }
+        ];
+
+        if (samplers.google_advanced_safety) {
+            interactionsSafetyArr.push(
+                { type: "jailbreak", threshold: "off" }
+            );
+        }
+
+        const isVertexEndpoint = baseUrl.includes('aiplatform.googleapis.com');
+        const legacySafetyArr = [
             { category: "HARM_CATEGORY_HARASSMENT", threshold: "OFF" },
             { category: "HARM_CATEGORY_HATE_SPEECH", threshold: "OFF" },
             { category: "HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold: "OFF" },
@@ -253,13 +267,12 @@ module.exports = {
         ];
 
         if (samplers.google_advanced_safety) {
-            safetySettingsArr.push(
-                { category: "HARM_CATEGORY_CIVIC_INTEGRITY", threshold: "OFF" },
+            legacySafetyArr.push(
                 { category: "HARM_CATEGORY_JAILBREAK", threshold: "OFF" }
             );
         }
-        if (samplers.send_attachments) {
-            safetySettingsArr.push(
+        if (isVertexEndpoint && samplers.send_attachments) {
+            legacySafetyArr.push(
                 { category: "HARM_CATEGORY_IMAGE_HATE", threshold: "OFF" },
                 { category: "HARM_CATEGORY_IMAGE_DANGEROUS_CONTENT", threshold: "OFF" },
                 { category: "HARM_CATEGORY_IMAGE_HARASSMENT", threshold: "OFF" },
@@ -308,31 +321,47 @@ module.exports = {
                 }
 
             } else {
+                const isDeprecatedSamplingModel = /gemini-(3\.[5-9]|4|helium|neon|carbon|hydrogen)/i.test(model);
+                const usesThinkingLevel = /gemini-(3|4|helium|neon|carbon|hydrogen|2\.5-flash-lite|nano-banana|robotics-er-2)/i.test(model);
+
                 payload.model = modelPath.replace('models/', '');
                 payload.generation_config = {
-                    temperature: samplers.temperature,
                     max_output_tokens: samplers.max_tokens,
-                    top_p: samplers.top_p,
-                    thinking_summaries: 'auto'
+                    thinking_summaries: samplers.google_thinking_summaries === 'none' ? 'none' : 'auto'
                 };
+
+                if (!isDeprecatedSamplingModel) {
+                    if (samplers.send_temperature !== false && samplers.temperature !== undefined) {
+                        payload.generation_config.temperature = samplers.temperature;
+                    }
+                    if (samplers.send_top_p !== false && samplers.top_p !== undefined) {
+                        payload.generation_config.top_p = samplers.top_p;
+                    }
+                }
+
+                if (Array.isArray(samplers.stop) && samplers.stop.length > 0) {
+                    payload.generation_config.stop_sequences = samplers.stop;
+                }
+
+                if (samplers.google_media_resolution && samplers.google_media_resolution !== 'auto') {
+                    payload.generation_config.media_resolution = samplers.google_media_resolution.toLowerCase();
+                }
 
                 if (systemLines.trim() && samplers.native_system_prompt) {
                     payload.system_instruction = { parts: [{ text: systemLines.trim() }] };
                 }
 
-                if (samplers.reasoning_effort && samplers.reasoning_effort !== 'auto') {
+                if (samplers.reasoning_effort && samplers.reasoning_effort !== 'auto' && samplers.reasoning_effort !== 'none') {
                     let effort = samplers.reasoning_effort;
-                    const isGemini3 = model.includes('gemini-3');
-
-                    if (isGemini3) {
+                    if (usesThinkingLevel) {
                         if (effort === 'min') effort = 'minimal';
                         if (effort === 'max') effort = 'high';
                         payload.generation_config.thinking_level = effort.toLowerCase();
                     } else {
                         let budget = -1;
-                        if (effort === 'min' || effort === 'low') budget = 1024;
+                        if (effort === 'min' || effort === 'minimal' || effort === 'low') budget = 1024;
                         else if (effort === 'medium') budget = 8192;
-                        else if (effort === 'high' || effort === 'max') budget = 24576;
+                        else if (effort === 'high' || effort === 'xhigh' || effort === 'max') budget = 24576;
 
                         if (budget !== -1) {
                             payload.generation_config.thinking_budget = budget;
@@ -342,37 +371,60 @@ module.exports = {
             }
 
             if (samplers.google_send_safety) {
-                payload.safety_settings = safetySettingsArr;
+                payload.safety_settings = interactionsSafetyArr;
             }
         } else {
+            const isDeprecatedSamplingModel = /gemini-(3\.[5-9]|4|helium|neon|carbon|hydrogen)/i.test(model);
+            const usesThinkingLevel = /gemini-(3|4|helium|neon|carbon|hydrogen|2\.5-flash-lite|nano-banana|robotics-er-2)/i.test(model);
+
             payload.contents = geminiContents;
             payload.generationConfig = {
-                temperature: samplers.temperature,
-                maxOutputTokens: samplers.max_tokens,
-                topP: samplers.top_p
+                maxOutputTokens: samplers.max_tokens
             };
 
+            if (!isDeprecatedSamplingModel) {
+                if (samplers.send_temperature !== false && samplers.temperature !== undefined) {
+                    payload.generationConfig.temperature = samplers.temperature;
+                }
+                if (samplers.send_top_p !== false && samplers.top_p !== undefined) {
+                    payload.generationConfig.topP = samplers.top_p;
+                }
+                if (samplers.send_top_k === true && Number(samplers.top_k) > 0) {
+                    payload.generationConfig.topK = Number(samplers.top_k);
+                }
+            }
+
+            if (Array.isArray(samplers.stop) && samplers.stop.length > 0) {
+                payload.generationConfig.stopSequences = samplers.stop;
+            }
+
+            if (Number.isInteger(Number(samplers.seed)) && Number(samplers.seed) >= 0) {
+                payload.generationConfig.seed = Number(samplers.seed);
+            }
+
+            if (samplers.google_media_resolution && samplers.google_media_resolution !== 'auto') {
+                payload.generationConfig.mediaResolution = `MEDIA_RESOLUTION_${samplers.google_media_resolution.toUpperCase()}`;
+            }
+
             if (samplers.google_send_safety) {
-                payload.safetySettings = safetySettingsArr;
+                payload.safetySettings = legacySafetyArr;
             }
 
             if (systemLines.trim() && samplers.native_system_prompt) {
                 payload.systemInstruction = { parts: [{ text: systemLines.trim() }] };
             }
 
-            if (samplers.reasoning_effort && samplers.reasoning_effort !== 'auto') {
+            if (samplers.reasoning_effort && samplers.reasoning_effort !== 'auto' && samplers.reasoning_effort !== 'none') {
                 let effort = samplers.reasoning_effort;
-                const isGemini3 = model.includes('gemini-3');
-
-                if (isGemini3) {
+                if (usesThinkingLevel) {
                     if (effort === 'min') effort = 'minimal';
                     if (effort === 'max') effort = 'high';
                     payload.generationConfig.thinkingConfig = { thinkingLevel: effort.toUpperCase() };
                 } else {
                     let budget = -1;
-                    if (effort === 'min' || effort === 'low') budget = 1024;
+                    if (effort === 'min' || effort === 'minimal' || effort === 'low') budget = 1024;
                     else if (effort === 'medium') budget = 8192;
-                    else if (effort === 'high' || effort === 'max') budget = 24576;
+                    else if (effort === 'high' || effort === 'xhigh' || effort === 'max') budget = 24576;
 
                     if (budget !== -1) {
                         payload.generationConfig.thinkingConfig = { thinkingBudget: budget };

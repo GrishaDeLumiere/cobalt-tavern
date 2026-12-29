@@ -8,11 +8,25 @@ const { Tokenizer } = require('@agnai/web-tokenizers');
 const { SentencePieceProcessor } = require('@agnai/sentencepiece-js');
 
 const TOK_DIR = workerData?.tokDir || path.join(__dirname, 'tokenizers');
+const BUNDLED_DIR = workerData?.bundledDir || path.join(__dirname, 'tokenizers');
+
 const cache = { spp: {}, web: {}, tik: {} };
 const loadingPromises = { spp: {}, web: {} };
 
 const MAX_RESULT_CACHE = 3000;
 const resultCache = new Map();
+
+const DIRECT_TIKTOKEN_ENCODINGS = new Set([
+    'o200k_base',
+    'o200k_harmony',
+    'cl100k_base',
+    'p50k_base',
+    'p50k_edit',
+    'r50k_base',
+    'gpt2'
+]);
+
+const VALIDATION_SAMPLE = 'Привет, мир! Hello world 123.';
 
 const guesstimate = (str) => Math.ceil(Buffer.byteLength(str, 'utf8') / 3.35);
 
@@ -30,51 +44,151 @@ const setCachedResult = (key, count) => {
     resultCache.set(key, count);
 };
 
-const loadSPP = async (filename) => {
-    if (cache.spp[filename]) return cache.spp[filename];
-    if (loadingPromises.spp[filename]) return loadingPromises.spp[filename];
+const resolveTokenizerPath = (filename) => {
+    const safeName = path.basename(String(filename || ''));
+    if (!safeName) throw new Error('Empty tokenizer filename');
 
-    loadingPromises.spp[filename] = (async () => {
-        const filepath = path.join(TOK_DIR, filename);
-        if (!fs.existsSync(filepath)) throw new Error(`File unlinked: ${filename}`);
+    const dataPath = path.join(TOK_DIR, safeName);
+    if (fs.existsSync(dataPath)) return dataPath;
+
+    const bundledPath = path.join(BUNDLED_DIR, safeName);
+    if (fs.existsSync(bundledPath)) return bundledPath;
+
+    throw new Error(`File unlinked: ${safeName}`);
+};
+
+const evictTokenizer = (filename) => {
+    const safeName = path.basename(String(filename || ''));
+    if (!safeName) return;
+
+    delete cache.spp[safeName];
+    delete cache.web[safeName];
+
+    const marker = `|${safeName}|`;
+    for (const key of resultCache.keys()) {
+        if (key.includes(marker)) {
+            resultCache.delete(key);
+        }
+    }
+};
+
+const loadSPP = async (filename) => {
+    const safeName = path.basename(String(filename || ''));
+    if (cache.spp[safeName]) return cache.spp[safeName];
+    if (loadingPromises.spp[safeName]) return loadingPromises.spp[safeName];
+
+    loadingPromises.spp[safeName] = (async () => {
+        const filepath = resolveTokenizerPath(safeName);
         const spp = new SentencePieceProcessor();
         await spp.load(filepath);
-        cache.spp[filename] = spp;
+        cache.spp[safeName] = spp;
         return spp;
     })();
 
     try {
-        return await loadingPromises.spp[filename];
+        return await loadingPromises.spp[safeName];
     } finally {
-        delete loadingPromises.spp[filename];
+        delete loadingPromises.spp[safeName];
     }
 };
 
 const loadWeb = async (filename) => {
-    if (cache.web[filename]) return cache.web[filename];
-    if (loadingPromises.web[filename]) return loadingPromises.web[filename];
+    const safeName = path.basename(String(filename || ''));
+    if (cache.web[safeName]) return cache.web[safeName];
+    if (loadingPromises.web[safeName]) return loadingPromises.web[safeName];
 
-    loadingPromises.web[filename] = (async () => {
-        const filepath = path.join(TOK_DIR, filename);
-        if (!fs.existsSync(filepath)) throw new Error(`File unlinked: ${filename}`);
+    loadingPromises.web[safeName] = (async () => {
+        const filepath = resolveTokenizerPath(safeName);
         const buffer = await fs.promises.readFile(filepath);
         const tok = await Tokenizer.fromJSON(buffer);
-        cache.web[filename] = tok;
+        cache.web[safeName] = tok;
         return tok;
     })();
 
     try {
-        return await loadingPromises.web[filename];
+        return await loadingPromises.web[safeName];
     } finally {
-        delete loadingPromises.web[filename];
+        delete loadingPromises.web[safeName];
     }
 };
 
-const loadTiktoken = (model = 'gpt-3.5-turbo') => {
-    if (cache.tik[model]) return cache.tik[model];
-    const enc = tiktoken.encoding_for_model(model);
-    cache.tik[model] = enc;
+const resolveTiktokenKey = (rawModel = 'o200k_base') => {
+    const model = String(rawModel || 'o200k_base').trim().toLowerCase();
+    if (DIRECT_TIKTOKEN_ENCODINGS.has(model)) return { kind: 'encoding', name: model };
+    if (/^(gpt-5|gpt-4\.5|gpt-4\.1|gpt-4o|chatgpt-4o|o1|o3|o4)/.test(model)) {
+        return { kind: 'encoding', name: 'o200k_base' };
+    }
+    if (/^(gpt-4|gpt-3\.5)/.test(model)) {
+        return { kind: 'encoding', name: 'cl100k_base' };
+    }
+    return { kind: 'model', name: model };
+};
+
+const loadTiktoken = (model = 'o200k_base') => {
+    const resolved = resolveTiktokenKey(model);
+    if (cache.tik[resolved.name]) return cache.tik[resolved.name];
+
+    const enc = resolved.kind === 'encoding'
+        ? tiktoken.get_encoding(resolved.name)
+        : tiktoken.encoding_for_model(resolved.name);
+
+    cache.tik[resolved.name] = enc;
     return enc;
+};
+
+const splitTextSafely = (text, maxChunkSize = 50000) => {
+    if (text.length <= maxChunkSize) return [text];
+
+    const chunks = [];
+    let start = 0;
+
+    while (start < text.length) {
+        if (start + maxChunkSize >= text.length) {
+            chunks.push(text.slice(start));
+            break;
+        }
+
+        let end = start + maxChunkSize;
+        const minBreak = start + Math.floor(maxChunkSize * 0.7);
+        const newlineIdx = text.lastIndexOf('\n', end);
+
+        if (newlineIdx >= minBreak) {
+            end = newlineIdx + 1;
+        } else {
+            const spaceIdx = text.lastIndexOf(' ', end);
+            if (spaceIdx >= minBreak) {
+                end = spaceIdx + 1;
+            } else {
+                const code = text.charCodeAt(end - 1);
+                if (code >= 0xD800 && code <= 0xDBFF) end -= 1;
+            }
+        }
+
+        chunks.push(text.slice(start, end));
+        start = end;
+    }
+
+    return chunks;
+};
+
+const validateTokenizerFile = async (filePath, type) => {
+    if (type === 'spp') {
+        const spp = new SentencePieceProcessor();
+        await spp.load(filePath);
+        const ids = spp.encodeIds(VALIDATION_SAMPLE);
+        if (!Array.isArray(ids) || ids.length === 0) {
+            throw new Error('SentencePiece не смог токенизировать тестовую строку');
+        }
+        return { valid: true, type: 'spp', sampleTokens: ids.length };
+    }
+
+    const buffer = await fs.promises.readFile(filePath);
+    const tok = await Tokenizer.fromJSON(buffer);
+    const ids = tok.encode(VALIDATION_SAMPLE);
+    if (!ids || ids.length === 0) {
+        throw new Error('Web-токенайзер не смог токенизировать тестовую строку');
+    }
+    return { valid: true, type: 'web', sampleTokens: ids.length };
 };
 
 const countSingleText = async (text, type = 'tiktoken', modelFile = '') => {
@@ -89,22 +203,22 @@ const countSingleText = async (text, type = 'tiktoken', modelFile = '') => {
     }
 
     let count = 0;
-    const chunkSize = 25000;
+    const chunks = splitTextSafely(text);
 
     if (type === 'spp') {
         const instance = await loadSPP(modelFile);
-        for (let i = 0; i < text.length; i += chunkSize) {
-            count += instance.encodeIds(text.slice(i, i + chunkSize)).length;
+        for (let i = 0; i < chunks.length; i++) {
+            count += instance.encodeIds(chunks[i]).length;
         }
     } else if (type === 'web') {
         const instance = await loadWeb(modelFile);
-        for (let i = 0; i < text.length; i += chunkSize) {
-            count += instance.encode(text.slice(i, i + chunkSize)).length;
+        for (let i = 0; i < chunks.length; i++) {
+            count += instance.encode(chunks[i]).length;
         }
     } else {
-        const enc = loadTiktoken(modelFile || 'gpt-3.5-turbo');
-        for (let i = 0; i < text.length; i += chunkSize) {
-            count += enc.encode(text.slice(i, i + chunkSize)).length;
+        const enc = loadTiktoken(modelFile || 'o200k_base');
+        for (let i = 0; i < chunks.length; i++) {
+            count += enc.encode(chunks[i]).length;
         }
     }
 
@@ -113,8 +227,24 @@ const countSingleText = async (text, type = 'tiktoken', modelFile = '') => {
 };
 
 parentPort.on('message', async (msg) => {
-    const { reqId, action, text, items, type = 'tiktoken', modelFile = '' } = msg || {};
+    const { reqId, action, text, items, type = 'tiktoken', modelFile = '', filePath = '' } = msg || {};
     try {
+        if (action === 'evict') {
+            evictTokenizer(modelFile);
+            parentPort.postMessage({ reqId, evicted: true });
+            return;
+        }
+
+        if (action === 'validate') {
+            try {
+                const res = await validateTokenizerFile(filePath, type);
+                parentPort.postMessage({ reqId, ...res });
+            } catch (err) {
+                parentPort.postMessage({ reqId, valid: false, error: err?.message || String(err) });
+            }
+            return;
+        }
+
         if (action === 'count_batch') {
             const counts = {};
             const list = Array.isArray(items) ? items : [];

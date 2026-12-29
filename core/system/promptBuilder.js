@@ -5,6 +5,7 @@ const { ROOT_DATA_DIR, DEFAULT_USER } = require('./init');
 const { resolveTemplateVariables } = require('./syntaxEngine');
 const { scanLorebooks } = require('./loreEngine');
 const { stripThoughts } = require('./thoughtEngine');
+const { applyCompiledCharacterClusters, applyCompiledPersonaClusters } = require('./characterResolver');
 
 // --- ФУНКЦИЯ ПОСТОБРАБОТКИ ФИНАЛЬНОГО МАССИВА (STRICT / MERGE) ---
 const applyPostProcessing = (messages, mode) => {
@@ -101,8 +102,30 @@ const injectAuthorNote = (globalNodes, depthNodes, chatMetadata, cleanMessages) 
 };
 
 // --- ГЛАВНАЯ ФУНКЦИЯ СБОРКИ ---
+const parseStopSequences = (raw) => {
+    if (Array.isArray(raw)) return raw.map(s => String(s).trim()).filter(Boolean);
+    if (typeof raw !== 'string' || !raw.trim()) return [];
+    return raw.split('\n').map(s => s.replace(/\\n/g, '\n')).filter(s => s.length > 0);
+};
+
+const parseSequenceBreakers = (raw) => {
+    if (Array.isArray(raw)) return raw.filter(Boolean);
+    if (typeof raw !== 'string' || !raw.trim()) return [];
+    return raw.split(',').map(s => s.trim().replace(/\\n/g, '\n')).filter(Boolean);
+};
+
 const buildPrompt = async (payload) => {
-    const { chatId, presetId, charId, personaId, sysConfig, postProcessing = 'none', activePreset = null, chatData = null } = payload;
+    const {
+        chatId,
+        presetId,
+        charId,
+        personaId,
+        sysConfig,
+        postProcessing = 'none',
+        activePreset = null,
+        samplerProfile = null,
+        chatData = null
+    } = payload;
 
     const chatsDir = path.join(ROOT_DATA_DIR, DEFAULT_USER, 'chats');
     const presetsDir = path.join(ROOT_DATA_DIR, DEFAULT_USER, 'ai_presets');
@@ -180,23 +203,7 @@ const buildPrompt = async (payload) => {
         }
     } catch (e) { console.error('[BUILDER] Сбой чтения базы персонажей'); }
 
-    if (character && Array.isArray(character.clusters) && character.clusters.length > 0) {
-        const buckets = { charDescription: [], scenario: [], charPersonality: [], dialogueExamples: [] };
-        for (const cat of character.clusters) {
-            for (const item of (cat.items || [])) {
-                if (item.active === false) continue;
-                const txt = (item.text || '').trim();
-                if (!txt) continue;
-                const slot = item.anchorId || item.targetSlot || 'charDescription';
-                if (buckets[slot]) buckets[slot].push(txt);
-                else buckets.charDescription.push(txt);
-            }
-        }
-        character.description = buckets.charDescription.join('\n\n');
-        character.scenario = buckets.scenario.join('\n\n');
-        character.personality = buckets.charPersonality.join('\n\n');
-        character.mes_example = buckets.dialogueExamples.join('\n\n');
-    }
+    applyCompiledCharacterClusters(character);
 
     let persona = null;
     const finalPersonaId = personaId || sysConfig?.activePersonaId;
@@ -211,41 +218,19 @@ const buildPrompt = async (payload) => {
             } catch (err) { }
         }
 
-        if (persona && Array.isArray(persona.clusters) && persona.clusters.length > 0) {
-            const parts = [];
-            for (const cat of persona.clusters) {
-                for (const item of (cat.items || [])) {
-                    if (item.active === false) continue;
-                    const txt = (item.text || '').trim();
-                    if (txt) parts.push(txt);
-                }
-            }
-            persona.text = parts.join('\n\n');
-            persona.description = persona.text;
-        } else if (persona && Array.isArray(persona.modules)) {
-            const activeModules = persona.modules.filter(m =>
-                m.type !== 'category' &&
-                m.isEnabled !== false &&
-                m.content &&
-                m.content.trim() !== ''
-            );
-
-            if (activeModules.length > 0) {
-                const modulesText = activeModules.map(m => m.content.trim()).join('\n\n');
-                persona.text = persona.text ? `${persona.text}\n\n${modulesText}` : modulesText;
-                persona.description = persona.text;
-            }
-        }
+        applyCompiledPersonaClusters(persona);
     }
 
     const charName = character?.name || chat.character_name || 'System';
     const userName = persona?.name || chat.user_name || 'User';
     const sharedVariables = { local: new Map(), global: new Map() };
 
+    const runtimeSampler = samplerProfile ? { ...preset, ...samplerProfile } : preset;
+
     const cleanMessages = chat.messages.map(m => {
         let text = m.mes || '';
         if (!m.is_user && text) {
-            text = stripThoughts(text, preset);
+            text = stripThoughts(text, runtimeSampler);
         }
         return { ...m, mes: text };
     });
@@ -256,7 +241,8 @@ const buildPrompt = async (payload) => {
         character?.lorebooks || [],
         sysConfig?.activeLorebooks || [],
         sysConfig?.loreConfig || {},
-        character
+        character,
+        persona
     );
 
     // 3. Вытаскиваем все активные ноды из пресета
@@ -300,7 +286,7 @@ const buildPrompt = async (payload) => {
                     let historyMsgs = [];
                     let historicalUserName = userName;
 
-                    const VISION_DEPTH_LIMIT = preset?.vision_depth !== undefined ? parseInt(preset.vision_depth, 10) : 5;
+                    const VISION_DEPTH_LIMIT = runtimeSampler?.vision_depth !== undefined ? parseInt(runtimeSampler.vision_depth, 10) : 5;
 
                     // 1. Сворачиваем сгруппированные пересказы и отбираем валидные ноды
                     let validMessages = [];
@@ -368,7 +354,7 @@ const buildPrompt = async (payload) => {
                         let attachmentsBase64 = [];
                         // Вложения подтягиваем только для обычных сообщений (не для пересказов)
                         const isRecentNode = (totalValid - i) <= VISION_DEPTH_LIMIT;
-                        if (!item.isSummaryNode && isRecentNode && preset?.send_attachments !== false && m.extra?.attachments) {
+                        if (!item.isSummaryNode && isRecentNode && runtimeSampler?.send_attachments !== false && m.extra?.attachments) {
                             const attachDir = path.join(ROOT_DATA_DIR, DEFAULT_USER, 'characters', character?.id || 'unknown', 'attachments');
                             for (const filename of m.extra.attachments) {
                                 try {
@@ -529,12 +515,47 @@ const buildPrompt = async (payload) => {
     return {
         messages: processedPayload,
         samplerSettings: {
-            max_tokens: preset.max_tokens,
-            temperature: preset.temp,
-            top_p: preset.top_p,
-            top_k: preset.top_k,
-            frequency_penalty: preset.rep_pen,
-            stream: preset.stream !== false
+            context: Number(runtimeSampler.context) || 32768,
+            max_tokens: Number(runtimeSampler.max_tokens) || 4096,
+            send_temperature: runtimeSampler.send_temperature !== false,
+            temperature: runtimeSampler.temp !== undefined ? Number(runtimeSampler.temp) : undefined,
+            send_top_p: runtimeSampler.send_top_p !== false,
+            top_p: runtimeSampler.top_p !== undefined ? Number(runtimeSampler.top_p) : undefined,
+            send_top_k: runtimeSampler.send_top_k === true,
+            top_k: runtimeSampler.top_k !== undefined ? Number(runtimeSampler.top_k) : undefined,
+            min_p: Number(runtimeSampler.min_p ?? 0),
+            top_a: Number(runtimeSampler.top_a ?? 0),
+            repeat_penalty: Number(runtimeSampler.rep_pen ?? 1.0),
+            repeat_last_n: Number(runtimeSampler.repeat_last_n ?? 64),
+            frequency_penalty: Number(runtimeSampler.frequency_penalty ?? 0.0),
+            presence_penalty: Number(runtimeSampler.presence_penalty ?? 0.0),
+            typical_p: Number(runtimeSampler.typical_p ?? 1.0),
+            top_n_sigma: Number(runtimeSampler.top_n_sigma ?? -1.0),
+            dynatemp_range: Number(runtimeSampler.dynatemp_range ?? 0.0),
+            dynatemp_exponent: Number(runtimeSampler.dynatemp_exponent ?? 1.0),
+            dry_multiplier: Number(runtimeSampler.dry_multiplier ?? 0.0),
+            dry_base: Number(runtimeSampler.dry_base ?? 1.75),
+            dry_allowed_length: Number(runtimeSampler.dry_allowed_length ?? 2),
+            dry_penalty_last_n: Number(runtimeSampler.dry_penalty_last_n ?? -1),
+            dry_sequence_breakers: parseSequenceBreakers(runtimeSampler.dry_sequence_breakers),
+            xtc_probability: Number(runtimeSampler.xtc_probability ?? 0.0),
+            xtc_threshold: Number(runtimeSampler.xtc_threshold ?? 0.1),
+            mirostat: Number(runtimeSampler.mirostat ?? 0),
+            mirostat_tau: Number(runtimeSampler.mirostat_tau ?? 5.0),
+            mirostat_eta: Number(runtimeSampler.mirostat_eta ?? 0.1),
+            samplers: typeof runtimeSampler.samplers === 'string' && runtimeSampler.samplers.trim()
+                ? runtimeSampler.samplers.split(';').map(s => s.trim()).filter(Boolean)
+                : [],
+            seed: Number.isInteger(Number(runtimeSampler.seed)) ? Number(runtimeSampler.seed) : -1,
+            stop: parseStopSequences(runtimeSampler.stop_sequences),
+            openai_verbosity: runtimeSampler.openai_verbosity || 'auto',
+            google_thinking_summaries: runtimeSampler.google_thinking_summaries || 'auto',
+            google_media_resolution: runtimeSampler.google_media_resolution || 'auto',
+            claude_api_version: runtimeSampler.claude_api_version || '2023-06-01',
+            claude_thinking_type: runtimeSampler.claude_thinking_type || 'auto',
+            claude_thinking_display: runtimeSampler.claude_thinking_display || 'auto',
+            claude_thinking_budget: Number(runtimeSampler.claude_thinking_budget ?? 8192),
+            stream: runtimeSampler.stream !== false
         }
     };
 };

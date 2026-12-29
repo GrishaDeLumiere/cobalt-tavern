@@ -2,6 +2,7 @@
 const fs = require('fs/promises');
 const path = require('path');
 const { ROOT_DATA_DIR, DEFAULT_USER } = require('./init');
+const { loadCharacterById, loadPersonaById, resolveCharacterRef, resolvePersonaRef } = require('./characterResolver');
 
 /**
  * Экранирование спецсимволов для регулярки
@@ -79,7 +80,7 @@ const checkSecondaryKeys = (text, keysStr, logic, exactMatch, caseSensitive) => 
 /**
  * Главный метод сканирования ЛОРБУКОВ
  */
-const scanLorebooks = async (chatMessages, charLorebookIds, globalLorebookIds, config, character = null) => {
+const scanLorebooks = async (chatMessages, charLorebookIds, globalLorebookIds, config, character = null, persona = null) => {
     const loreDir = path.join(ROOT_DATA_DIR, DEFAULT_USER, 'lorebooks');
     const cfg = {
         scanDepth: 10,
@@ -142,8 +143,102 @@ const scanLorebooks = async (chatMessages, charLorebookIds, globalLorebookIds, c
         });
     });
 
+    const charsDataDir = path.join(ROOT_DATA_DIR, DEFAULT_USER, 'characters_data');
+    const personasDir = path.join(ROOT_DATA_DIR, DEFAULT_USER, 'personas');
+    const referencedCharIds = new Set();
+    const referencedPersonaIds = new Set();
+    allNodes.forEach(node => {
+        if (node.sourceMode === 'character' && node.charRef?.characterId) {
+            referencedCharIds.add(node.charRef.characterId);
+        } else if (node.sourceMode === 'persona' && node.personaRef?.personaId) {
+            referencedPersonaIds.add(node.personaRef.personaId);
+        }
+    });
+
+    const loadedCharacters = new Map();
+    const loadedPersonas = new Map();
+    const loadTasks = [];
+
+    if (referencedCharIds.size > 0) {
+        Array.from(referencedCharIds).forEach((refId) => {
+            loadTasks.push(
+                loadCharacterById(charsDataDir, refId).then((loaded) => {
+                    if (loaded) loadedCharacters.set(refId, loaded);
+                    else if (character?.id === refId) loadedCharacters.set(refId, character);
+                })
+            );
+        });
+    }
+
+    if (referencedPersonaIds.size > 0) {
+        Array.from(referencedPersonaIds).forEach((refId) => {
+            loadTasks.push(
+                loadPersonaById(personasDir, refId).then((loaded) => {
+                    if (loaded) loadedPersonas.set(refId, loaded);
+                    else if (persona?.id === refId) loadedPersonas.set(refId, persona);
+                })
+            );
+        });
+    }
+
+    if (loadTasks.length > 0) {
+        await Promise.all(loadTasks);
+    }
+
+    let totalActiveTokens = 0;
+    const resolvableNodes = [];
+
+    for (const node of allNodes) {
+        if (node.sourceMode === 'character') {
+            const refChar = node.charRef?.characterId ? loadedCharacters.get(node.charRef.characterId) || null : null;
+            const resolved = resolveCharacterRef(refChar, node.charRef, { mainCharacter: character });
+
+            if (resolved.status === 'missing') {
+                console.warn(`[LORE_ENGINE] Карточка персонажа не найдена для записи "${node.name}" (id: ${node.charRef?.characterId || ''})`);
+                continue;
+            }
+            if (resolved.status !== 'ok' || !resolved.text.trim()) {
+                continue;
+            }
+
+            node.text = resolved.text;
+            node.tokens = resolved.tokens;
+            node._resolvedCharMeta = {
+                status: resolved.status,
+                characterId: resolved.characterId,
+                characterName: resolved.characterName,
+                characterTag: resolved.characterTag,
+                blockCount: resolved.blockCount
+            };
+        } else if (node.sourceMode === 'persona') {
+            const refPersona = node.personaRef?.personaId ? loadedPersonas.get(node.personaRef.personaId) || null : null;
+            const resolved = resolvePersonaRef(refPersona, node.personaRef, { activePersona: persona });
+
+            if (resolved.status === 'missing') {
+                console.warn(`[LORE_ENGINE] Персона не найдена для записи "${node.name}" (id: ${node.personaRef?.personaId || ''})`);
+                continue;
+            }
+            if (resolved.status !== 'ok' || !resolved.text.trim()) {
+                continue;
+            }
+
+            node.text = resolved.text;
+            node.tokens = resolved.tokens;
+            node._resolvedPersonaMeta = {
+                status: resolved.status,
+                personaId: resolved.personaId,
+                personaName: resolved.personaName,
+                personaTag: resolved.personaTag,
+                blockCount: resolved.blockCount
+            };
+        }
+
+        totalActiveTokens += Number(node.tokens) || 0;
+        resolvableNodes.push(node);
+    }
+
     let activatedNodes = [];
-    let remainingNodes = [...allNodes];
+    let remainingNodes = [...resolvableNodes];
 
     // --- ПЕРВЫЙ ПРОХОД: Скан основного текста чата ---
     let firstPassActivated = [];
@@ -282,7 +377,10 @@ const scanLorebooks = async (chatMessages, charLorebookIds, globalLorebookIds, c
                 injection_position: 1,
                 injection_depth: node.depth || 0,
                 injection_order: node.order || 100,
-                _sourceName: node.name
+                _sourceName: node.name,
+                sourceMode: node.sourceMode || 'text',
+                _resolvedCharMeta: node._resolvedCharMeta || null,
+                _resolvedPersonaMeta: node._resolvedPersonaMeta || null
             });
         } else if (pos.includes('↑')) {
             result.before.push(node.text);
@@ -301,7 +399,8 @@ const scanLorebooks = async (chatMessages, charLorebookIds, globalLorebookIds, c
         after: result.after.join('\n\n'),
         beforeNodes: result.beforeNodes,
         afterNodes: result.afterNodes,
-        injections: result.injections
+        injections: result.injections,
+        totalActiveTokens
     };
 };
 
