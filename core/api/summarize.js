@@ -4,6 +4,7 @@ const path = require('path');
 const { ROOT_DATA_DIR, DEFAULT_USER } = require('../system/init');
 const { addGatewayLog } = require('./llm');
 const { stripThoughts } = require('../system/thoughtEngine');
+const { writeJsonAtomic } = require('../system/atomicWrite');
 
 module.exports = async function (fastify, opts) {
 
@@ -27,7 +28,7 @@ module.exports = async function (fastify, opts) {
                         default_role: data.default_role || 'assistant'
                     }]
                 };
-                await fs.writeFile(configPath, JSON.stringify(data, null, 4), 'utf-8');
+                await writeJsonAtomic(configPath, data);
             }
             return data;
         } catch (e) {
@@ -50,7 +51,7 @@ module.exports = async function (fastify, opts) {
     fastify.post('/summarize/config', async (request, reply) => {
         const configPath = path.join(ROOT_DATA_DIR, DEFAULT_USER, 'summarize_config.json');
         try {
-            await fs.writeFile(configPath, JSON.stringify(request.body, null, 4), 'utf-8');
+            await writeJsonAtomic(configPath, request.body);
             return { success: true };
         } catch (e) {
             return reply.code(500).send({ error: 'Ошибка сохранения пресетов' });

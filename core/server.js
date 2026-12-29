@@ -112,7 +112,11 @@ const startSystem = async () => {
         fastify.register(require('./api/tokenizer'), { prefix: '/api' });
         fastify.register(require('./api/author_notes'), { prefix: '/api' });
 
-        //fastify.register(require('./tactic/tactical'), { prefix: '/api' });
+        const tacticalRoutePath = path.join(__dirname, 'tactic', 'tactical.js');
+        if (isDev && fs.existsSync(tacticalRoutePath)) {
+            fastify.register(require('./tactic/tactical'), { prefix: '/api' });
+            console.log('[SYS_INIT] Режим DEV: тактический модуль активирован.');
+        }
 
         fastify.get('/thumbnail', (req, reply) => {
             reply.redirect(`/api/thumbnail?file=${req.query.file || ''}`);

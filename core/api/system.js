@@ -4,6 +4,7 @@ const fsSync = require('fs');
 const path = require('path');
 const { pipeline } = require('stream/promises');
 const { ROOT_DATA_DIR, DEFAULT_USER } = require('../system/init');
+const { writeJsonAtomic } = require('../system/atomicWrite');
 
 const defaultSettings = {
     userName: 'User',
@@ -67,7 +68,7 @@ module.exports = async function (fastify, opts) {
         try {
             const newSettings = request.body || defaultSettings;
             settingsCache = newSettings;
-            await fs.writeFile(settingsPath, JSON.stringify(newSettings, null, 4), 'utf-8');
+            await writeJsonAtomic(settingsPath, newSettings);
             return { status: 'Aegis Sync Complete', success: true };
         } catch (err) {
             fastify.log.error('Ошибка записи settings.json:', err);
@@ -94,7 +95,7 @@ module.exports = async function (fastify, opts) {
         try {
             const presets = request.body || [];
             themePresetsCache = presets;
-            await fs.writeFile(presetsPath, JSON.stringify(presets, null, 4), 'utf-8');
+            await writeJsonAtomic(presetsPath, presets);
             return { success: true };
         } catch (err) {
             fastify.log.error('Ошибка записи theme_presets.json:', err);
@@ -150,7 +151,7 @@ module.exports = async function (fastify, opts) {
         try {
             const rules = request.body || [];
             regexRulesCache = rules;
-            await fs.writeFile(regexPath, JSON.stringify(rules, null, 4), 'utf-8');
+            await writeJsonAtomic(regexPath, rules);
             return { success: true, count: rules.length };
         } catch (err) {
             fastify.log.error('Ошибка записи regex_rules.json:', err);
@@ -177,7 +178,7 @@ module.exports = async function (fastify, opts) {
         try {
             const tags = request.body || {};
             tagsCache = tags;
-            await fs.writeFile(tagsPath, JSON.stringify(tags, null, 4), 'utf-8');
+            await writeJsonAtomic(tagsPath, tags);
             return { success: true };
         } catch (err) {
             fastify.log.error('Ошибка записи tags_metadata.json:', err);

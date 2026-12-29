@@ -2,6 +2,7 @@
 const fs = require('fs/promises');
 const path = require('path');
 const { ROOT_DATA_DIR, DEFAULT_USER } = require('../system/init');
+const { writeJsonAtomic } = require('../system/atomicWrite');
 
 module.exports = async function (fastify, opts) {
     const presetsDir = path.join(ROOT_DATA_DIR, DEFAULT_USER, 'ai_presets');
@@ -67,7 +68,7 @@ module.exports = async function (fastify, opts) {
         const presetData = request.body || {};
 
         try {
-            await fs.writeFile(filePath, JSON.stringify(presetData, null, 4), 'utf-8');
+            await writeJsonAtomic(filePath, presetData);
 
             // Обновляем объект прямо в памяти
             if (presetsCache) {

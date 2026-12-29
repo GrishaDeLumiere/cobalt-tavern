@@ -3,6 +3,7 @@ const fs = require('fs/promises');
 const path = require('path');
 const { scanLorebooks } = require('../system/loreEngine');
 const { ROOT_DATA_DIR, DEFAULT_USER } = require('../system/init');
+const { writeJsonAtomic } = require('../system/atomicWrite');
 
 const ensureDir = async (dirPath) => {
     try { await fs.access(dirPath); }
@@ -45,7 +46,7 @@ module.exports = async function (fastify, opts) {
                     entries: parsed.entries
                 }];
                 delete parsed.entries;
-                await fs.writeFile(filePath, JSON.stringify(parsed, null, 4), 'utf-8');
+                await writeJsonAtomic(filePath, parsed);
             }
 
             return parsed;
@@ -59,7 +60,7 @@ module.exports = async function (fastify, opts) {
         await ensureDir(loreDir);
         const bookData = request.body;
         const filePath = path.join(loreDir, `${bookData.id}.json`);
-        await fs.writeFile(filePath, JSON.stringify(bookData, null, 4), 'utf-8');
+        await writeJsonAtomic(filePath, bookData);
         return { success: true };
     });
 
@@ -74,7 +75,7 @@ module.exports = async function (fastify, opts) {
             strategy: 'even', caseSensitive: false, exactMatch: true, recursiveScan: false,
             categories: []
         };
-        await fs.writeFile(path.join(loreDir, `${id}.json`), JSON.stringify(newBook, null, 4), 'utf-8');
+        await writeJsonAtomic(path.join(loreDir, `${id}.json`), newBook);
         return newBook;
     });
 

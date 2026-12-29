@@ -10,7 +10,6 @@ module.exports = async function (fastify, opts) {
 
         const charsDataDir = path.join(ROOT_DATA_DIR, DEFAULT_USER, 'characters_data');
         const personasDir = path.join(ROOT_DATA_DIR, DEFAULT_USER, 'personas');
-        const personasDbPath = path.join(ROOT_DATA_DIR, DEFAULT_USER, 'personas_db.json');
 
         let character = {};
         let persona = {};
@@ -28,11 +27,8 @@ module.exports = async function (fastify, opts) {
             try {
                 const personaFilePath = path.join(personasDir, `${personaId}.json`);
                 persona = JSON.parse(await fs.readFile(personaFilePath, 'utf-8'));
-            } catch (e) {
-                try {
-                    const personasDb = JSON.parse(await fs.readFile(personasDbPath, 'utf-8'));
-                    persona = (personasDb.personas || []).find(p => p.id === personaId) || {};
-                } catch (err) { }
+            } catch {
+                persona = {};
             }
 
             if (persona && Array.isArray(persona.modules)) {

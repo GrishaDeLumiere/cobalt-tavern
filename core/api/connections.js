@@ -2,6 +2,7 @@
 const fs = require('fs/promises');
 const path = require('path');
 const { ROOT_DATA_DIR, DEFAULT_USER } = require('../system/init');
+const { writeJsonAtomic } = require('../system/atomicWrite');
 
 const defaultConnections = [
     {
@@ -52,7 +53,7 @@ module.exports = async function (fastify, opts) {
         try {
             const newState = request.body || defaultConnections;
             connectionsCache = newState;
-            await fs.writeFile(filePath, JSON.stringify(newState, null, 4), 'utf-8');
+            await writeJsonAtomic(filePath, newState);
             return { status: 'Connections Synced', success: true };
         } catch (err) {
             fastify.log.error('Ошибка записи connections.json:', err);
@@ -79,7 +80,7 @@ module.exports = async function (fastify, opts) {
         try {
             const newSecrets = request.body || [];
             secretsCache = newSecrets;
-            await fs.writeFile(secretsPath, JSON.stringify(newSecrets, null, 4), 'utf-8');
+            await writeJsonAtomic(secretsPath, newSecrets);
             return { status: 'Secrets Synced', success: true };
         } catch (err) {
             fastify.log.error('Ошибка записи secrets.json:', err);

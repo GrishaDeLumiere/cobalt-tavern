@@ -5,6 +5,7 @@ const path = require('path');
 const { pipeline } = require('stream/promises');
 const sharp = require('sharp');
 const { ROOT_DATA_DIR, DEFAULT_USER } = require('../system/init');
+const { writeJsonAtomic } = require('../system/atomicWrite');
 
 const defaultManifest = {
     folders: [],
@@ -25,7 +26,7 @@ module.exports = async function (fastify, opts) {
         try {
             await fs.access(manifestPath);
         } catch {
-            await fs.writeFile(manifestPath, JSON.stringify(defaultManifest, null, 4), 'utf-8');
+            await writeJsonAtomic(manifestPath, defaultManifest);
         }
     };
 
@@ -84,7 +85,7 @@ module.exports = async function (fastify, opts) {
         try {
             const newState = request.body || defaultManifest;
             manifestCache = newState;
-            await fs.writeFile(manifestPath, JSON.stringify(newState, null, 4), 'utf-8');
+            await writeJsonAtomic(manifestPath, newState);
             return { status: 'Backgrounds Synced', success: true };
         } catch (err) {
             fastify.log.error('Ошибка записи backgrounds.json:', err);

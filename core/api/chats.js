@@ -1,6 +1,5 @@
 // ФАЙЛ: server/routes/chats.js
 const fs = require('fs/promises');
-const fsSync = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { ROOT_DATA_DIR, DEFAULT_USER } = require('../system/init');
@@ -42,8 +41,6 @@ const buildChatsIndex = async () => {
     const personasDir = path.join(ROOT_DATA_DIR, DEFAULT_USER, 'personas');
     let chats = [];
 
-    const personasMap = new Map();
-    const personasAvatarMap = new Map();
     const personasIdMap = new Map();
 
     try {
@@ -55,13 +52,11 @@ const buildChatsIndex = async () => {
                     const pObj = JSON.parse(rawP);
                     if (pObj && pObj.id) {
                         personasIdMap.set(pObj.id, pObj);
-                        if (pObj.name) personasMap.set(pObj.name.trim().toLowerCase(), pObj);
-                        if (pObj.filename) personasAvatarMap.set(pObj.filename.trim(), pObj);
                     }
-                } catch (e) { }
+                } catch { }
             }
         }
-    } catch (e) { }
+    } catch { }
 
     try {
         const charDirs = await fs.readdir(chatsDir, { withFileTypes: true });
@@ -136,7 +131,6 @@ const buildChatsIndex = async () => {
                                     }
 
                                     let detectedUserName = null;
-                                    let detectedUserAvatar = null;
 
                                     for (let i = 1; i < lines.length; i++) {
                                         try {
@@ -145,15 +139,10 @@ const buildChatsIndex = async () => {
                                             if (!msgParsed.is_user && !msgParsed.is_system && msgParsed.force_avatar && !botAvatar) {
                                                 botAvatar = msgParsed.force_avatar;
                                             }
-                                            if (msgParsed.is_user) {
-                                                if (!detectedUserName && msgParsed.name) {
-                                                    detectedUserName = msgParsed.name.trim();
-                                                }
-                                                if (!detectedUserAvatar && msgParsed.force_avatar) {
-                                                    detectedUserAvatar = msgParsed.force_avatar;
-                                                }
+                                            if (msgParsed.is_user && !detectedUserName && msgParsed.name) {
+                                                detectedUserName = msgParsed.name.trim();
                                             }
-                                        } catch (e) { }
+                                        } catch { }
                                     }
 
                                     let userPersonaId = meta.chat_metadata?.user_persona_id || meta.chat_metadata?.persona_id || null;
@@ -381,7 +370,7 @@ module.exports = async function (fastify, opts) {
     fastify.patch('/chats/meta/*', async (req, reply) => {
         const targetPath = decodeURIComponent(req.params['*']);
         const oldFilePath = path.join(getChatsDir(), targetPath);
-        const { isPinned, custom_name, character_id, character_name, chat_bg, user_persona_id, user_name, avatar_url, user_avatar } = req.body;
+        const { isPinned, custom_name, character_id, character_name, chat_bg, user_persona_id, user_name } = req.body;
 
         try {
             const content = await fs.readFile(oldFilePath, 'utf-8');
@@ -390,9 +379,6 @@ module.exports = async function (fastify, opts) {
 
             const meta = JSON.parse(lines[0]);
             if (!meta.chat_metadata) meta.chat_metadata = {};
-
-            const oldCharName = meta.character_name;
-            const oldUserName = meta.user_name || meta.chat_metadata?.user_name;
 
             if (isPinned !== undefined) meta.chat_metadata.isPinned = isPinned;
             if (custom_name !== undefined) meta.chat_metadata.custom_name = custom_name;
@@ -471,10 +457,8 @@ module.exports = async function (fastify, opts) {
                     if (altered) {
                         lines[i] = JSON.stringify(m);
                     }
-                } catch (e) { }
+                } catch { }
             }
-
-            delete meta.chat_metadata.user_avatar;
 
             let needsMove = false;
             let newRelativePath = targetPath;
