@@ -1,4 +1,5 @@
 // ФАЙЛ: core/api/providers/claude.js
+const { splitLeadingSystem } = require('./messageUtils');
 
 const detectClaudeCaps = (model = '') => {
     const m = String(model || '').toLowerCase();
@@ -109,13 +110,11 @@ module.exports = {
 
         let processedMessages = [...messages];
 
-        let systemPrompt = '';
-        const systemMsgs = processedMessages.filter(m => m.role === 'system');
-        let chatMsgs = processedMessages.filter(m => m.role !== 'system');
-
-        systemPrompt = systemMsgs.map(m => {
-            return Array.isArray(m.content) ? m.content.map(c => c.text || '').join('\n') : m.content;
-        }).join('\n\n');
+        const split = splitLeadingSystem(processedMessages);
+        let chatMsgs = split.chatMsgs;
+        let systemPrompt = split.systemMsgs.map(m => (
+            Array.isArray(m.content) ? m.content.map(c => c.text || '').join('\n') : m.content
+        )).join('\n\n');
 
         if (samplers.native_system_prompt === false && systemPrompt.trim()) {
             const sysText = '[SYSTEM INSTRUCTIONS]\n' + systemPrompt.trim() + '\n\n';

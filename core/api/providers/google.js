@@ -1,5 +1,6 @@
 // ФАЙЛ: server/api/providers/google.js
 const { getReasoningTags } = require('../../system/thoughtEngine');
+const { splitLeadingSystem } = require('./messageUtils');
 
 module.exports = {
     _normalize(url, key) {
@@ -110,12 +111,11 @@ module.exports = {
                 : `${baseUrl}/${modelPath}:generateContent`;
         }
 
-        const systemLines = messages
-            .filter(m => (m.role || '').toLowerCase() === 'system')
+        const { systemMsgs, chatMsgs } = splitLeadingSystem(messages);
+        const systemLines = systemMsgs
             .map(m => m.content)
             .join('\n\n');
 
-        const chatMsgs = messages.filter(m => (m.role || '').toLowerCase() !== 'system');
         const geminiContents = [];
 
         const buildImagePart = (imgDataUrl) => {
@@ -348,7 +348,7 @@ module.exports = {
                 }
 
                 if (systemLines.trim() && samplers.native_system_prompt) {
-                    payload.system_instruction = { parts: [{ text: systemLines.trim() }] };
+                    payload.system_instruction = systemLines.trim();
                 }
 
                 if (samplers.reasoning_effort && samplers.reasoning_effort !== 'auto' && samplers.reasoning_effort !== 'none') {

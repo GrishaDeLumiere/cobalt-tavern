@@ -11,6 +11,8 @@ function registerChatNodes() {
 
         for (let i = chat.length - 1; i >= 0; i--) {
             const message = chat[i];
+            if (message.isHidden) continue;
+            if (getMessageText(message).trim() === '' && !message.extra?.attachments?.length) continue;
             if (!filter || filter(message)) return i;
         }
         return null;

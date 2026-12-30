@@ -23,11 +23,12 @@ function splitOnTopLevelElse(content) {
     for (const astNode of triggerNodes) {
         const info = CobaltNodeResolver.extractNodeInfo(astNode);
         if (!info) continue;
-        if (info.name === 'if' && !info.isClosing && info.argCount === 1) {
+        const name = info.name.toLowerCase();
+        if (name === 'if' && !info.isClosing && info.argCount === 1) {
             depth++;
-        } else if (info.name === 'if' && info.isClosing) {
+        } else if (name === 'if' && info.isClosing) {
             depth--;
-        } else if (info.name === 'else' && depth === 0) {
+        } else if (name === 'else' && depth === 0) {
             return {
                 thenBranch: content.slice(0, info.startOffset),
                 elseBranch: content.slice(info.endOffset + 1),
@@ -35,6 +36,71 @@ function splitOnTopLevelElse(content) {
         }
     }
     return { thenBranch: content, elseBranch: undefined };
+}
+
+function splitTopLevelComparison(expr) {
+    const ops = ['==', '!=', '>=', '<=', '>', '<'];
+    let quote = null;
+    for (let i = 0; i < expr.length; i++) {
+        const ch = expr[i];
+        if ((ch === '"' || ch === "'") && expr[i - 1] !== '\\') {
+            quote = quote === ch ? null : (quote || ch);
+            continue;
+        }
+        if (quote) continue;
+        for (const op of ops) {
+            if (expr.startsWith(op, i)) {
+                return {
+                    left: expr.slice(0, i).trim(),
+                    op,
+                    right: expr.slice(i + op.length).trim()
+                };
+            }
+        }
+    }
+    return null;
+}
+
+function resolveIfOperand(rawOperand, resolve) {
+    let val = String(rawOperand || '').trim();
+    if (
+        (val.startsWith('"') && val.endsWith('"') && val.length >= 2) ||
+        (val.startsWith("'") && val.endsWith("'") && val.length >= 2)
+    ) {
+        return val.slice(1, -1);
+    }
+
+    const varShorthandRegex = new RegExp(`^([.$])(${NODE_VARIABLE_SHORTHAND_PATTERN.source})$`);
+    const varMatch = val.match(varShorthandRegex);
+    if (varMatch) {
+        const [, prefix, varName] = varMatch;
+        const nodeName = prefix === '.' ? 'getvar' : 'getglobalvar';
+        return resolve(`{{${nodeName}::${varName}}}`).trim();
+    }
+
+    const nodeDef = CobaltRegistry.getPrimaryNode(val);
+    if (nodeDef && nodeDef.minArgs === 0) {
+        return resolve(`{{${val}}}`).trim();
+    }
+
+    return val;
+}
+
+function compareOperands(left, op, right) {
+    const isNum = (s) => s !== '' && Number.isFinite(Number(s));
+    const bothNum = isNum(left) && isNum(right);
+    const l = bothNum ? Number(left) : left;
+    const r = bothNum ? Number(right) : right;
+
+    switch (op) {
+        case '==': return l === r;
+        case '!=': return l !== r;
+        case '>=': return l >= r;
+        case '<=': return l <= r;
+        case '>': return l > r;
+        case '<': return l < r;
+        default: return false;
+    }
 }
 
 function registerCoreNodes() {
@@ -73,23 +139,19 @@ function registerCoreNodes() {
                 condition = rawCondition.replace(/^\s*!\s*/, '');
             }
 
-            condition = resolve(condition);
+            condition = resolve(condition).trim();
 
-            const varShorthandRegex = new RegExp(`^([.$])(${NODE_VARIABLE_SHORTHAND_PATTERN.source})$`);
-            const varShorthandMatch = condition.match(varShorthandRegex);
-
-            if (varShorthandMatch) {
-                const [, prefix, varName] = varShorthandMatch;
-                const nodeName = prefix === '.' ? 'getvar' : 'getglobalvar';
-                condition = resolve(`{{${nodeName}::${varName}}}`);
+            let isFalsy;
+            const cmp = splitTopLevelComparison(condition);
+            if (cmp) {
+                const leftVal = resolveIfOperand(cmp.left, resolve);
+                const rightVal = resolveIfOperand(cmp.right, resolve);
+                isFalsy = !compareOperands(leftVal, cmp.op, rightVal);
             } else {
-                const nodeDef = CobaltRegistry.getPrimaryNode(condition);
-                if (nodeDef && nodeDef.minArgs === 0) {
-                    condition = resolve(`{{${condition}}}`);
-                }
+                condition = resolveIfOperand(condition, resolve);
+                isFalsy = condition === '' || isFalseBoolean(condition);
             }
 
-            let isFalsy = condition === '' || isFalseBoolean(condition);
             if (inverted) isFalsy = !isFalsy;
 
             const { thenBranch, elseBranch } = splitOnTopLevelElse(rawContent || '');

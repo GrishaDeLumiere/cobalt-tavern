@@ -123,7 +123,7 @@ const llmPlugin = async function (fastify, opts) {
         const {
             chatId, presetId, charId, personaId,
             connectionId, sysConfig, activePreset,
-            samplerProfileId, samplerProfile: clientSamplerProfile,
+            samplerProfile: clientSamplerProfile,
             chat: clientChat
         } = request.body;
         // 1. Добываем креды подключения из файла (connections.json)
@@ -144,10 +144,18 @@ const llmPlugin = async function (fastify, opts) {
         }
 
         try {
+            let basePreset = activePreset;
+            if (!basePreset && presetId) {
+                try {
+                    const pRaw = await fs.readFile(path.join(ROOT_DATA_DIR, DEFAULT_USER, 'ai_presets', `${path.basename(presetId)}.json`), 'utf-8');
+                    basePreset = JSON.parse(pRaw);
+                } catch { }
+            }
+
             const resolvedSamplerProfile = clientSamplerProfile || await resolveSamplerProfileForRequest({
                 connectionId: connection.id,
                 model: connection.model,
-                explicitProfileId: samplerProfileId
+                basePreset
             });
             const effectiveSamplerSource = resolvedSamplerProfile || activePreset || {};
 

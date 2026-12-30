@@ -24,11 +24,20 @@ const applyPostProcessing = (messages, mode) => {
 
     let processed = [];
 
-    // Шаг 1: Трансформация ролей (semi_strict, strict превращают system в user)
+    // Шаг 1: В semi_strict / strict сохраняем стартовый блок system,
+    // а system-инъекции внутри диалога переводим в user
+    let pastLeadingSystem = false;
     validMessages.forEach(msg => {
         let role = (msg.role || 'system').toLowerCase();
-        if ((mode === 'semi_strict' || mode === 'strict') && role === 'system') {
-            role = 'user';
+        if (mode === 'semi_strict' || mode === 'strict') {
+            if (role === 'system' && !pastLeadingSystem) {
+                role = 'system';
+            } else {
+                pastLeadingSystem = true;
+                if (role === 'system') {
+                    role = 'user';
+                }
+            }
         }
         processed.push({ ...msg, role, images: msg.images || [] });
     });
@@ -54,10 +63,11 @@ const applyPostProcessing = (messages, mode) => {
     });
     if (currentGroup) merged.push(currentGroup);
 
-    // Шаг 3: Strict Padding (Если включен strict и первая роль assistant)
+    // Шаг 3: Strict Padding (если после стартового system первым идёт assistant)
     if (mode === 'strict' && merged.length > 0) {
-        if (merged[0].role === 'assistant') {
-            merged.unshift({
+        const firstNonSystemIdx = merged.findIndex(m => m.role !== 'system');
+        if (firstNonSystemIdx !== -1 && merged[firstNonSystemIdx].role === 'assistant') {
+            merged.splice(firstNonSystemIdx, 0, {
                 role: 'user',
                 content: '...',
                 images: []
@@ -255,8 +265,8 @@ const buildPrompt = async (payload) => {
         });
     });
 
-    let globalNodes = allNodes.filter(n => n.injection_position === 0);
-    let depthNodes = allNodes.filter(n => n.injection_position === 1);
+    let globalNodes = allNodes.filter(n => Number(n.injection_position || 0) === 0);
+    let depthNodes = allNodes.filter(n => Number(n.injection_position || 0) === 1);
 
     if (lore.injections && lore.injections.length > 0) {
         depthNodes = depthNodes.concat(lore.injections);
