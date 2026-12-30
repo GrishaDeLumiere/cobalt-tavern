@@ -1,5 +1,6 @@
-// ФАЙЛ: server/syntax/declarations/chat-nodes.js
+// ФАЙЛ: core/system/syntax/declarations/chat-nodes.js
 const { CobaltRegistry, CobaltCategory, CobaltValueType } = require('../core/CobaltRegistry.js');
+const { getMessageText } = require('../../chatMessageCodec.js');
 
 function registerChatNodes() {
     const getChat = (env) => env.serverLayer?.chat?.messages || [];
@@ -19,7 +20,7 @@ function registerChatNodes() {
         category: CobaltCategory.CHAT,
         handler: ({ env }) => {
             const mid = getLastMessageId(env);
-            return mid !== null ? (getChat(env)[mid]?.mes || '') : '';
+            return mid !== null ? getMessageText(getChat(env)[mid]) : '';
         },
     });
 
@@ -36,7 +37,7 @@ function registerChatNodes() {
         category: CobaltCategory.CHAT,
         handler: ({ env }) => {
             const mid = getLastMessageId(env, m => m.is_user && !m.is_system);
-            return mid !== null ? (getChat(env)[mid]?.mes || '') : '';
+            return mid !== null ? getMessageText(getChat(env)[mid]) : '';
         },
     });
 
@@ -44,7 +45,7 @@ function registerChatNodes() {
         category: CobaltCategory.CHAT,
         handler: ({ env }) => {
             const mid = getLastMessageId(env, m => !m.is_user && !m.is_system);
-            return mid !== null ? (getChat(env)[mid]?.mes || '') : '';
+            return mid !== null ? getMessageText(getChat(env)[mid]) : '';
         },
     });
 

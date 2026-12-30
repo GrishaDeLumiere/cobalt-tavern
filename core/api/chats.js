@@ -4,6 +4,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { ROOT_DATA_DIR, DEFAULT_USER } = require('../system/init');
 const { cleanForPreview } = require('../system/thoughtEngine');
+const { getMessageText, normalizeMessage, hasLegacyMessageShape } = require('../system/chatMessageCodec');
 
 const getChatsDir = () => path.join(ROOT_DATA_DIR, DEFAULT_USER, 'chats');
 
@@ -95,10 +96,7 @@ const buildChatsIndex = async () => {
                                         try {
                                             const msgObj = i === lines.length - 1 ? lastMsg : JSON.parse(lines[i]);
                                             if (msgObj.is_system) continue;
-                                            const sId = msgObj.swipe_id || 0;
-                                            const rawMes = (Array.isArray(msgObj.swipes) && msgObj.swipes.length > 0)
-                                                ? (msgObj.swipes[sId] || msgObj.mes || '')
-                                                : (msgObj.mes || '');
+                                            const rawMes = getMessageText(msgObj);
                                             const cleanedPreview = cleanForPreview(rawMes);
                                             if (cleanedPreview) {
                                                 preview = cleanedPreview;
@@ -233,7 +231,7 @@ module.exports = async function (fastify, opts) {
             const meta = JSON.parse(lines[0]);
 
             const messages = lines.slice(1).map(l => {
-                const msg = JSON.parse(l);
+                const msg = normalizeMessage(JSON.parse(l));
                 if (msg.is_user && msg.force_avatar && msg.force_avatar.includes('/thumbnail')) {
                     delete msg.force_avatar;
                 }
@@ -304,19 +302,18 @@ module.exports = async function (fastify, opts) {
         let fileContent = metaLine + '\n';
 
         if (payload.messages && payload.messages.length > 0) {
-            fileContent += payload.messages.map(m => JSON.stringify(m)).join('\n') + '\n';
+            fileContent += payload.messages.map(m => JSON.stringify(normalizeMessage(m))).join('\n') + '\n';
         } else if (payload.first_mes_swipes && payload.first_mes_swipes.length > 0) {
-            const firstMsg = {
+            const firstMsg = normalizeMessage({
                 name: charName,
                 is_user: false,
                 is_system: false,
                 send_date: new Date().toISOString(),
-                mes: payload.first_mes_swipes[0],
                 swipes: payload.first_mes_swipes,
                 swipe_id: 0,
                 extra: {},
                 force_avatar: payload.avatar_url || undefined
-            };
+            });
             fileContent += JSON.stringify(firstMsg) + '\n';
         }
 
@@ -357,7 +354,7 @@ module.exports = async function (fastify, opts) {
                 chat_bg: payload.chat_bg || null,
                 chat_metadata: incomingMeta
             });
-            const msgLines = payload.messages?.map(m => JSON.stringify(m)).join('\n') || '';
+            const msgLines = payload.messages?.map(m => JSON.stringify(normalizeMessage(m))).join('\n') || '';
             await fs.writeFile(filePath, msgLines ? `${metaLine}\n${msgLines}\n` : `${metaLine}\n`, 'utf-8');
             fileMetaCache.delete(filePath);
             serverChatsCache = null;
@@ -454,8 +451,14 @@ module.exports = async function (fastify, opts) {
                         }
                     }
 
+                    let finalMsg = m;
+                    if (hasLegacyMessageShape(m)) {
+                        finalMsg = normalizeMessage(m);
+                        altered = true;
+                    }
+
                     if (altered) {
-                        lines[i] = JSON.stringify(m);
+                        lines[i] = JSON.stringify(finalMsg);
                     }
                 } catch { }
             }
@@ -566,8 +569,22 @@ module.exports = async function (fastify, opts) {
                 const safeName = baseName.replace(/[<>:"/\\|?*]/g, '_');
                 const newFileName = `${safeName}_ST_Import_${Math.floor(Math.random() * 10000)}.jsonl`;
 
+                const rawLines = String(chat.content || '').split('\n').filter(l => l.trim() !== '');
+                let normalizedContent = chat.content;
+                if (rawLines.length > 0) {
+                    const header = rawLines[0];
+                    const body = rawLines.slice(1).map(l => {
+                        try {
+                            return JSON.stringify(normalizeMessage(JSON.parse(l)));
+                        } catch {
+                            return l;
+                        }
+                    });
+                    normalizedContent = [header, ...body].join('\n') + '\n';
+                }
+
                 const filePath = path.join(charDir, newFileName);
-                await fs.writeFile(filePath, chat.content, 'utf-8');
+                await fs.writeFile(filePath, normalizedContent, 'utf-8');
                 successCount++;
             } catch (e) { }
         }

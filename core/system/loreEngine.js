@@ -3,6 +3,7 @@ const fs = require('fs/promises');
 const path = require('path');
 const { ROOT_DATA_DIR, DEFAULT_USER } = require('./init');
 const { loadCharacterById, loadPersonaById, resolveCharacterRef, resolvePersonaRef } = require('./characterResolver');
+const { getMessageText } = require('./chatMessageCodec');
 
 /**
  * Экранирование спецсимволов для регулярки
@@ -94,7 +95,7 @@ const scanLorebooks = async (chatMessages, charLorebookIds, globalLorebookIds, c
     };
 
     const msgsToScan = chatMessages.slice(-cfg.scanDepth);
-    let scanText = msgsToScan.map(m => m.mes).join('\n\n');
+    let scanText = msgsToScan.map(m => getMessageText(m)).join('\n\n');
 
     // --- GLOBAL SCAN ENGINE: ВШИВАЕМ КАРТОЧКУ В ТЕКСТ ДЛЯ СКАНИРОВАНИЯ ---
     if (cfg.scanCharData && character) {

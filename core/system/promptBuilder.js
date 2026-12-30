@@ -6,6 +6,7 @@ const { resolveTemplateVariables } = require('./syntaxEngine');
 const { scanLorebooks } = require('./loreEngine');
 const { stripThoughts } = require('./thoughtEngine');
 const { applyCompiledCharacterClusters, applyCompiledPersonaClusters } = require('./characterResolver');
+const { getMessageText } = require('./chatMessageCodec');
 
 // --- ФУНКЦИЯ ПОСТОБРАБОТКИ ФИНАЛЬНОГО МАССИВА (STRICT / MERGE) ---
 const applyPostProcessing = (messages, mode) => {
@@ -228,11 +229,12 @@ const buildPrompt = async (payload) => {
     const runtimeSampler = samplerProfile ? { ...preset, ...samplerProfile } : preset;
 
     const cleanMessages = chat.messages.map(m => {
-        let text = m.mes || '';
+        let text = getMessageText(m);
         if (!m.is_user && text) {
             text = stripThoughts(text, runtimeSampler);
         }
-        return { ...m, mes: text };
+        const { swipes, swipe_id, ...rest } = m;
+        return { ...rest, mes: text };
     });
 
     // 2. Сканируем ЛОР через Lore Engine (ИСПОЛЬЗУЕМ ОЧИЩЕННЫЙ ЧАТ)
