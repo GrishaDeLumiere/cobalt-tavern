@@ -438,7 +438,10 @@ module.exports = {
         let errorStatus = null;
         let rawResponseData = null;
 
-        const { openTag, closeTag } = getReasoningTags({ reasoning_open_tag: prefillTag });
+        const { openTag, closeTag } = getReasoningTags({
+            reasoning_open_tag: samplers.reasoning_open_tag || prefillTag,
+            reasoning_close_tag: samplers.reasoning_close_tag
+        });
 
         try {
             response = await fetch(endpoint, {
@@ -548,6 +551,7 @@ module.exports = {
 
         // Флаг и теги для перехвата нативных размышлений агента
         let inThoughtStep = false;
+        let emittedThoughtText = false;
 
         const processChunk = (line) => {
             const trimmed = line.trim();
@@ -567,41 +571,60 @@ module.exports = {
                 if (data.event_type) {
                     if (data.event_type === 'step.start' && data.step?.type === 'thought') {
                         inThoughtStep = true;
-                        let chunk = openTag + '\n';
-                        if (data.step.summary && Array.isArray(data.step.summary)) {
-                            chunk += data.step.summary.map(c => c.text || '').join('');
-                        }
-                        fullGeneratedText += chunk;
-                        if (!replyRaw.writableEnded) {
-                            replyRaw.write(`data: ${JSON.stringify({ chunk })}\n\n`);
+                        emittedThoughtText = false;
+                        const summaryText = Array.isArray(data.step.summary)
+                            ? data.step.summary.map(c => c.text || '').join('')
+                            : '';
+                        if (summaryText.trim()) {
+                            emittedThoughtText = true;
+                            const chunk = `${openTag}\n${summaryText}`;
+                            fullGeneratedText += chunk;
+                            if (!replyRaw.writableEnded) {
+                                replyRaw.write(`data: ${JSON.stringify({ chunk })}\n\n`);
+                            }
                         }
                     }
                     else if (data.event_type === 'step.stop' && inThoughtStep) {
                         inThoughtStep = false;
-                        let chunk = '\n' + closeTag + '\n\n';
-                        fullGeneratedText += chunk;
-                        if (!replyRaw.writableEnded) {
-                            replyRaw.write(`data: ${JSON.stringify({ chunk })}\n\n`);
-                        }
-                    }
-                    else if (data.event_type === 'step.delta') {
-                        let chunk = "";
-
-                        if (data.delta?.type === 'thought_summary') {
-                            if (Array.isArray(data.delta.content)) {
-                                chunk = data.delta.content.map(c => c.text || '').join('');
-                            } else {
-                                chunk = data.delta.text || data.delta.content?.text || '';
-                            }
-                        }
-                        else if (data.delta?.type === 'text' && data.delta.text) {
-                            chunk = data.delta.text;
-                        }
-
-                        if (chunk) {
+                        if (emittedThoughtText) {
+                            emittedThoughtText = false;
+                            const chunk = `\n${closeTag}\n\n`;
                             fullGeneratedText += chunk;
                             if (!replyRaw.writableEnded) {
                                 replyRaw.write(`data: ${JSON.stringify({ chunk })}\n\n`);
+                            }
+                        }
+                    }
+                    else if (data.event_type === 'step.delta') {
+                        let outChunk = "";
+
+                        if (data.delta?.type === 'thought_summary') {
+                            const thoughtDelta = Array.isArray(data.delta.content)
+                                ? data.delta.content.map(c => c.text || '').join('')
+                                : (data.delta.text || data.delta.content?.text || '');
+                            if (thoughtDelta) {
+                                if (!inThoughtStep) inThoughtStep = true;
+                                if (!emittedThoughtText) {
+                                    emittedThoughtText = true;
+                                    outChunk = `${openTag}\n${thoughtDelta}`;
+                                } else {
+                                    outChunk = thoughtDelta;
+                                }
+                            }
+                        }
+                        else if (data.delta?.type === 'text' && data.delta.text) {
+                            if (inThoughtStep && emittedThoughtText) {
+                                outChunk += `\n${closeTag}\n\n`;
+                            }
+                            inThoughtStep = false;
+                            emittedThoughtText = false;
+                            outChunk += data.delta.text;
+                        }
+
+                        if (outChunk) {
+                            fullGeneratedText += outChunk;
+                            if (!replyRaw.writableEnded) {
+                                replyRaw.write(`data: ${JSON.stringify({ chunk: outChunk })}\n\n`);
                             }
                         }
                     }
