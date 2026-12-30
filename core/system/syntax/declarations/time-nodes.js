@@ -1,10 +1,12 @@
-// ФАЙЛ: server/syntax/declarations/time-nodes.js
+// ФАЙЛ: core/system/syntax/declarations/time-nodes.js
 const { CobaltRegistry, CobaltCategory, CobaltValueType } = require('../core/CobaltRegistry.js');
 const moment = require('moment');
 
 function registerTimeNodes() {
     CobaltRegistry.registerNode('time', {
         category: CobaltCategory.TIME,
+        description: 'Текущее локальное время или время со сдвигом UTC±N.',
+        example: '{{time::UTC+3}}',
         unnamedArgs: [{ name: 'offset', optional: true, defaultValue: 'null', type: CobaltValueType.STRING }],
         handler: ({ unnamedArgs: [offsetSpec] }) => {
             if (!offsetSpec || offsetSpec === 'null') return moment().format('LT');
@@ -18,26 +20,36 @@ function registerTimeNodes() {
 
     CobaltRegistry.registerNode('date', {
         category: CobaltCategory.TIME,
+        description: 'Текущая дата в текстовом формате.',
+        example: '{{date}}',
         handler: () => moment().format('LL'),
     });
 
     CobaltRegistry.registerNode('weekday', {
         category: CobaltCategory.TIME,
+        description: 'Текущий день недели.',
+        example: '{{weekday}}',
         handler: () => moment().format('dddd'),
     });
 
     CobaltRegistry.registerNode('isotime', {
         category: CobaltCategory.TIME,
+        description: 'Текущее время в формате HH:mm.',
+        example: '{{isotime}}',
         handler: () => moment().format('HH:mm'),
     });
 
     CobaltRegistry.registerNode('isodate', {
         category: CobaltCategory.TIME,
+        description: 'Текущая дата в формате YYYY-MM-DD.',
+        example: '{{isodate}}',
         handler: () => moment().format('YYYY-MM-DD'),
     });
 
     CobaltRegistry.registerNode('datetimeformat', {
         category: CobaltCategory.TIME,
+        description: 'Дата и время по произвольному шаблону moment.js.',
+        example: '{{datetimeformat::DD.MM.YYYY HH:mm}}',
         unnamedArgs: [{ name: 'format', type: CobaltValueType.STRING }],
         handler: ({ unnamedArgs: [format] }) => moment().format(format),
     });
@@ -45,6 +57,8 @@ function registerTimeNodes() {
     CobaltRegistry.registerNode('idleDuration', {
         aliases: [{ alias: 'idle_duration' }],
         category: CobaltCategory.TIME,
+        description: 'Время, прошедшее с предыдущего сообщения пользователя.',
+        example: '{{idleDuration}}',
         handler: ({ env }) => {
             const chat = env.serverLayer?.chat?.messages || [];
             const now = moment();
@@ -71,6 +85,8 @@ function registerTimeNodes() {
 
     CobaltRegistry.registerNode('timeDiff', {
         category: CobaltCategory.TIME,
+        description: 'Разница между двумя датами в человекочитаемом виде.',
+        example: '{{timeDiff::2026-12-31::2026-12-30}}',
         unnamedArgs: [{ name: 'left', type: CobaltValueType.STRING }, { name: 'right', type: CobaltValueType.STRING }],
         handler: ({ unnamedArgs: [left, right] }) => {
             const diff = moment.duration(moment(left).diff(moment(right)));

@@ -7,6 +7,7 @@ const { scanLorebooks } = require('./loreEngine');
 const { stripThoughts } = require('./thoughtEngine');
 const { applyCompiledCharacterClusters, applyCompiledPersonaClusters } = require('./characterResolver');
 const { getMessageText } = require('./chatMessageCodec');
+const { loadChatById } = require('./chatLoader');
 
 // --- ФУНКЦИЯ ПОСТОБРАБОТКИ ФИНАЛЬНОГО МАССИВА (STRICT / MERGE) ---
 const applyPostProcessing = (messages, mode) => {
@@ -154,25 +155,8 @@ const buildPrompt = async (payload) => {
         };
     } else if (chatId) {
         try {
-            let cleanChatId = String(chatId);
-            try { cleanChatId = decodeURIComponent(cleanChatId); } catch (_) { }
-            const chatRaw = await fs.readFile(path.join(chatsDir, cleanChatId), 'utf-8');
-            const lines = chatRaw.split('\n').filter(l => l.trim());
-            if (lines.length > 0) {
-                const meta = JSON.parse(lines[0]);
-                chat.character_name = meta.character_name;
-                chat.user_name = meta.user_name || 'User';
-                chat.chat_metadata = meta.chat_metadata || {};
-                const parsedMsgs = [];
-                for (let i = 1; i < lines.length; i++) {
-                    try {
-                        parsedMsgs.push(JSON.parse(lines[i]));
-                    } catch (parseErr) {
-                        console.warn(`[BUILDER] Битая строка ${i} пропущена:`, parseErr.message);
-                    }
-                }
-                chat.messages = parsedMsgs;
-            }
+            const loadedChat = await loadChatById(chatsDir, chatId, 'BUILDER');
+            if (loadedChat) chat = loadedChat;
         } catch (e) { console.error('[BUILDER] Ошибка чтения чата:', e.message); }
     }
 
@@ -235,6 +219,8 @@ const buildPrompt = async (payload) => {
     const charName = character?.name || chat.character_name || 'System';
     const userName = persona?.name || chat.user_name || 'User';
     const sharedVariables = { local: new Map(), global: new Map() };
+    const macrosEnabled = sysConfig?.macros?.enabled !== false;
+    const applyMacros = (text, ctx) => (macrosEnabled ? resolveTemplateVariables(text, ctx) : String(text || ''));
 
     const runtimeSampler = samplerProfile ? { ...preset, ...samplerProfile } : preset;
 
@@ -359,7 +345,7 @@ const buildPrompt = async (payload) => {
                             historicalUserName = m.name;
                         }
 
-                        const resolvedContent = resolveTemplateVariables(m.mes || '', {
+                        const resolvedContent = applyMacros(m.mes || '', {
                             charName, userName: historicalUserName, chat, character, persona, sysConfig, variables: sharedVariables
                         });
 
@@ -434,7 +420,7 @@ const buildPrompt = async (payload) => {
                             for (const dNode of currentNodes) {
                                 let dContent = dNode.text || '';
                                 if (dContent) {
-                                    const resolvedDContent = resolveTemplateVariables(dContent, {
+                                    const resolvedDContent = applyMacros(dContent, {
                                         charName, userName, chat, character, persona, sysConfig, variables: sharedVariables
                                     });
                                     if (resolvedDContent.trim() !== '') {
@@ -456,7 +442,7 @@ const buildPrompt = async (payload) => {
             content = node.text || '';
         }
 
-        content = resolveTemplateVariables(content.trim(), {
+        content = applyMacros(content.trim(), {
             charName,
             userName,
             chat,

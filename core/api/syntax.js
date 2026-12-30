@@ -1,43 +1,66 @@
-// ФАЙЛ: server/api/syntax.js
-const fs = require('fs/promises');
+// ФАЙЛ: core/api/syntax.js
 const path = require('path');
 const { ROOT_DATA_DIR, DEFAULT_USER } = require('../system/init');
-const { resolveTemplateVariables } = require('../system/syntaxEngine');
-const { applyCompiledCharacterClusters, applyCompiledPersonaClusters } = require('../system/characterResolver');
+const { resolveTemplateVariables, getMacroCatalog } = require('../system/syntaxEngine');
+const {
+    loadCharacterById,
+    loadPersonaById,
+    applyCompiledCharacterClusters,
+    applyCompiledPersonaClusters
+} = require('../system/characterResolver');
+const { loadChatById } = require('../system/chatLoader');
 
-module.exports = async function (fastify, opts) {
-    fastify.post('/syntax/simulate', async (request, reply) => {
-        const { textNodes, charId, personaId } = request.body;
+module.exports = async function (fastify) {
+    const userDir = path.join(ROOT_DATA_DIR, DEFAULT_USER);
+    const charsDataDir = path.join(userDir, 'characters_data');
+    const personasDir = path.join(userDir, 'personas');
+    const chatsDir = path.join(userDir, 'chats');
 
-        const charsDataDir = path.join(ROOT_DATA_DIR, DEFAULT_USER, 'characters_data');
-        const personasDir = path.join(ROOT_DATA_DIR, DEFAULT_USER, 'personas');
+    fastify.get('/syntax/catalog', async () => {
+        return {
+            success: true,
+            ...getMacroCatalog()
+        };
+    });
+
+    fastify.post('/syntax/simulate', async (request) => {
+        const {
+            textNodes = {},
+            charId = null,
+            personaId = null,
+            chatId = null,
+            sysConfig = {}
+        } = request.body || {};
 
         let character = {};
         let persona = {};
+        let chat = { messages: [] };
 
         if (charId) {
-            try {
-                const charPath = path.join(charsDataDir, `${charId}.json`);
-                character = JSON.parse(await fs.readFile(charPath, 'utf-8'));
-                applyCompiledCharacterClusters(character);
-            } catch (e) {
-                console.error('[SYNTAX SIMULATOR] Ошибка чтения персонажа:', e.message);
+            const loadedChar = await loadCharacterById(charsDataDir, charId);
+            if (loadedChar) {
+                character = applyCompiledCharacterClusters(loadedChar);
             }
         }
 
         if (personaId) {
-            try {
-                const personaFilePath = path.join(personasDir, `${personaId}.json`);
-                persona = JSON.parse(await fs.readFile(personaFilePath, 'utf-8'));
-            } catch {
-                persona = {};
+            const loadedPersona = await loadPersonaById(personasDir, personaId);
+            if (loadedPersona) {
+                persona = applyCompiledPersonaClusters(loadedPersona);
             }
-
-            applyCompiledPersonaClusters(persona);
         }
 
-        const charName = character.name || 'System';
-        const userName = persona.name || 'User';
+        if (chatId) {
+            try {
+                const loadedChat = await loadChatById(chatsDir, chatId, 'SYNTAX_SIM');
+                if (loadedChat) chat = loadedChat;
+            } catch (e) {
+                fastify.log.warn(`[SYNTAX SIMULATOR] Ошибка чтения чата ${chatId}: ${e.message}`);
+            }
+        }
+
+        const charName = character.name || chat.character_name || 'System';
+        const userName = persona.name || chat.user_name || 'User';
 
         const sharedVariables = { local: new Map(), global: new Map() };
         const resolvedMap = {};
@@ -55,11 +78,18 @@ module.exports = async function (fastify, opts) {
                 character,
                 persona,
                 variables: sharedVariables,
-                chat: { messages: [] },
-                sysConfig: {}
+                chat,
+                sysConfig
             });
         }
 
-        return { success: true, resolvedMap };
+        return {
+            success: true,
+            resolvedMap,
+            variables: {
+                local: Object.fromEntries(sharedVariables.local),
+                global: Object.fromEntries(sharedVariables.global)
+            }
+        };
     });
 };

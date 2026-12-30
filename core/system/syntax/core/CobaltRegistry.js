@@ -1,4 +1,4 @@
-// ФАЙЛ: server/syntax/core/CobaltRegistry.js
+// ФАЙЛ: core/system/syntax/core/CobaltRegistry.js
 const CobaltCategory = Object.freeze({
     UTILITY: 'utility', RANDOM: 'random', NAMES: 'names', CHARACTER: 'character',
     CHAT: 'chat', TIME: 'time', VARIABLE: 'variable', PROMPTS: 'prompts',
@@ -72,6 +72,35 @@ class Registry {
 
     hasNode(name) { return !!this.getNode(name); }
 
+    getCatalog() {
+        const catalog = [];
+        for (const def of this.nodes.values()) {
+            if (def.aliasOf) continue;
+            catalog.push({
+                name: def.name,
+                category: def.category,
+                aliases: (def.aliases || [])
+                    .filter(item => item.visible !== false)
+                    .map(item => item.alias),
+                minArgs: def.minArgs,
+                maxArgs: def.maxArgs,
+                isList: Boolean(def.list),
+                isBlock: def.isBlock,
+                returnType: def.returnType,
+                args: (def.unnamedArgDefs || []).map(arg => ({
+                    name: arg.name,
+                    optional: Boolean(arg.optional),
+                    defaultValue: arg.defaultValue ?? null,
+                    type: Array.isArray(arg.type) ? arg.type : [arg.type || CobaltValueType.STRING]
+                })),
+                description: def.description,
+                example: def.example,
+                snippet: def.snippet
+            });
+        }
+        return catalog.sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
+    }
+
     executeNode(call, { defOverride } = {}) {
         const name = call.name;
         const def = defOverride || this.getNode(name);
@@ -98,12 +127,30 @@ class Registry {
     }
 
     buildNodeDefFromOptions(name, options) {
+        const unnamedArgDefs = options.unnamedArgs || [];
+        const computedMinArgs = options.minArgs !== undefined
+            ? options.minArgs
+            : unnamedArgDefs.filter(arg => !arg.optional).length;
+        const computedMaxArgs = options.maxArgs !== undefined
+            ? options.maxArgs
+            : unnamedArgDefs.length;
+
         return {
-            name, aliases: options.aliases || [], category: options.category || CobaltCategory.UNCATEGORIZED,
-            minArgs: options.minArgs || 0, maxArgs: options.maxArgs || (options.unnamedArgs?.length || 0),
-            unnamedArgDefs: options.unnamedArgs || [], list: options.list || null,
-            strictArgs: options.strictArgs !== false, returnType: options.returnType || CobaltValueType.STRING,
-            delayArgResolution: options.delayArgResolution || false, handler: options.handler,
+            name,
+            aliases: options.aliases || [],
+            category: options.category || CobaltCategory.UNCATEGORIZED,
+            minArgs: computedMinArgs,
+            maxArgs: computedMaxArgs,
+            unnamedArgDefs,
+            list: options.list || null,
+            strictArgs: options.strictArgs !== false,
+            returnType: options.returnType || CobaltValueType.STRING,
+            delayArgResolution: options.delayArgResolution || false,
+            isBlock: Boolean(options.isBlock),
+            description: options.description || '',
+            example: options.example || '',
+            snippet: options.snippet || '',
+            handler: options.handler,
         };
     }
 }

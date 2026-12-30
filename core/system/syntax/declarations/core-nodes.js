@@ -1,6 +1,6 @@
 // ФАЙЛ: core/system/syntax/declarations/core-nodes.js
 const { CobaltRegistry, CobaltCategory, CobaltValueType } = require('../core/CobaltRegistry.js');
-const { CobaltParser } = require('../core/CobaltParser.js'); // <--- ИСПРАВИЛ ТУТ
+const { CobaltParser } = require('../core/CobaltParser.js');
 const { CobaltNodeResolver } = require('../core/CobaltNodeResolver.js');
 const { NODE_VARIABLE_SHORTHAND_PATTERN } = require('../core/CobaltTokenizer.js');
 const droll = require('droll');
@@ -106,20 +106,32 @@ function compareOperands(left, op, right) {
 function registerCoreNodes() {
     CobaltRegistry.registerNode('space', {
         category: CobaltCategory.UTILITY,
+        description: 'Вставляет указанное число пробелов.',
+        example: '{{space::4}}',
         unnamedArgs: [{ name: 'count', optional: true, defaultValue: '1', type: CobaltValueType.INTEGER }],
         handler: ({ unnamedArgs: [count] }) => ' '.repeat(Number(count ?? 1)),
     });
 
     CobaltRegistry.registerNode('newline', {
         category: CobaltCategory.UTILITY,
+        description: 'Вставляет указанное число переносов строк.',
+        example: '{{newline::2}}',
         unnamedArgs: [{ name: 'count', optional: true, defaultValue: '1', type: CobaltValueType.INTEGER }],
         handler: ({ unnamedArgs: [count] }) => '\n'.repeat(Number(count ?? 1)),
     });
 
-    CobaltRegistry.registerNode('noop', { category: CobaltCategory.UTILITY, handler: () => '' });
+    CobaltRegistry.registerNode('noop', {
+        category: CobaltCategory.UTILITY,
+        description: 'Пустой макрос, возвращает пустую строку.',
+        example: '{{noop}}',
+        handler: () => ''
+    });
 
     CobaltRegistry.registerNode('trim', {
         category: CobaltCategory.UTILITY,
+        description: 'Удаляет лишние переносы строк вокруг места вставки.',
+        example: '{{trim}}',
+        isBlock: true,
         unnamedArgs: [{ name: 'content', optional: true }],
         handler: ({ unnamedArgs: [content], isScoped }) => {
             if (isScoped) return content ?? '';
@@ -129,6 +141,10 @@ function registerCoreNodes() {
 
     CobaltRegistry.registerNode('if', {
         category: CobaltCategory.UTILITY,
+        description: 'Условный блок. Поддерживает отрицание ! и сравнения ==, !=, >, >=, <, <=.',
+        example: '{{if .hp > 0}}Жив{{else}}Без сознания{{/if}}',
+        snippet: '{{if condition}}\n\n{{else}}\n\n{{/if}}',
+        isBlock: true,
         unnamedArgs: [{ name: 'condition' }, { name: 'content', optional: true }],
         delayArgResolution: true,
         handler: ({ unnamedArgs: [rawCondition, rawContent], flags, resolve, trimContent }) => {
@@ -165,18 +181,33 @@ function registerCoreNodes() {
         },
     });
 
-    CobaltRegistry.registerNode('else', { category: CobaltCategory.UTILITY, handler: () => ELSE_MARKER });
+    CobaltRegistry.registerNode('else', {
+        category: CobaltCategory.UTILITY,
+        description: 'Ветка «иначе» внутри блока {{if}}...{{/if}}.',
+        example: '{{else}}',
+        handler: () => ELSE_MARKER
+    });
 
     CobaltRegistry.registerNode('reverse', {
         category: CobaltCategory.UTILITY,
+        description: 'Переворачивает строку задом наперёд.',
+        example: '{{reverse::текст}}',
         unnamedArgs: [{ name: 'value', type: CobaltValueType.STRING }],
         handler: ({ unnamedArgs: [value] }) => Array.from(value).reverse().join(''),
     });
 
-    CobaltRegistry.registerNode('//', { category: CobaltCategory.UTILITY, handler: () => '' });
+    CobaltRegistry.registerNode('//', {
+        category: CobaltCategory.UTILITY,
+        description: 'Комментарий — вырезается при сборке промпта.',
+        example: '{{// служебная заметка}}',
+        snippet: '{{// }}',
+        handler: () => ''
+    });
 
     CobaltRegistry.registerNode('roll', {
         category: CobaltCategory.RANDOM,
+        description: 'Бросок дайсов в формате droll (например 2d6+3 или 20).',
+        example: '{{roll::1d20}}',
         unnamedArgs: [{ name: 'formula', type: CobaltValueType.STRING }],
         handler: ({ unnamedArgs: [formula], warn }) => {
             if (/^\d+$/.test(formula)) formula = `1d${formula}`;
@@ -193,6 +224,8 @@ function registerCoreNodes() {
 
     CobaltRegistry.registerNode('random', {
         category: CobaltCategory.RANDOM,
+        description: 'Выбирает случайный элемент списка при каждом проходе.',
+        example: '{{random::яблоко::груша::слива}}',
         list: true,
         handler: ({ list }) => {
             if (list.length === 1) list = readSingleArgsRandomList(list[0]);
@@ -203,6 +236,8 @@ function registerCoreNodes() {
 
     CobaltRegistry.registerNode('pick', {
         category: CobaltCategory.RANDOM,
+        description: 'Детерминированно выбирает элемент списка по хэшу текста.',
+        example: '{{pick::дождь::туман::ясно}}',
         list: true,
         handler: ({ list, globalOffset, env }) => {
             if (list.length === 1) list = readSingleArgsRandomList(list[0]);

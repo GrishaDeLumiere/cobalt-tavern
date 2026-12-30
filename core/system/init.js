@@ -48,6 +48,12 @@ const defaultSettings = {
     render: {
         soundEnabled: false,
         notifyAiDoneBackground: false
+    },
+    macros: {
+        enabled: true,
+        highlight: true,
+        autocomplete: true,
+        inspector: true
     }
 };
 

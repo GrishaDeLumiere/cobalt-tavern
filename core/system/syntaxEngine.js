@@ -1,12 +1,8 @@
-const fs = require('fs');
-const path = require('path');
-
-// --- ПРОПРИЕТАРНЫЕ КЛАССЫ COBALT AEGIS ---
+// ФАЙЛ: core/system/syntaxEngine.js
 const { CobaltTemplateCore } = require('./syntax/core/CobaltTemplateCore.js');
 const { CobaltRegistry } = require('./syntax/core/CobaltRegistry.js');
 const { CobaltEnvMapper } = require('./syntax/core/CobaltEnvMapper.js');
 
-// --- ДЕКЛАРАЦИИ УЗЛОВ ---
 const { registerCoreNodes } = require('./syntax/declarations/core-nodes.js');
 const { registerEnvNodes } = require('./syntax/declarations/env-nodes.js');
 const { registerStateNodes } = require('./syntax/declarations/state-nodes.js');
@@ -37,6 +33,26 @@ function initAegisSyntaxEngine() {
     }
 }
 
+const getMacroCatalog = () => {
+    if (!isInitialized) initAegisSyntaxEngine();
+    return {
+        nodes: CobaltRegistry.getCatalog(),
+        variableShorthand: {
+            localPrefix: '.',
+            globalPrefix: '$',
+            operators: ['=', '+=', '-=', '++', '--', '||', '??', '||=', '??=', '==', '!=', '>', '>=', '<', '<='],
+            examples: [
+                '{{.mood = calm}}',
+                '{{.mood}}',
+                '{{.turns++}}',
+                '{{$world_day = 3}}',
+                '{{$world_day += 1}}'
+            ]
+        },
+        htmlAliases: ['<user>', '<char>']
+    };
+};
+
 const resolveTemplateVariables = (text, contextData = {}) => {
     if (!text || typeof text !== 'string') return '';
     if (!isInitialized) initAegisSyntaxEngine();
@@ -51,7 +67,6 @@ const resolveTemplateVariables = (text, contextData = {}) => {
         variables = { local: new Map(), global: new Map() }
     } = contextData;
 
-    // Формируем слой среды для парсера (Aegis Env)
     const envCtx = {
         content: text,
         name1Override: userName,
@@ -73,12 +88,11 @@ const resolveTemplateVariables = (text, contextData = {}) => {
     try {
         const env = CobaltEnvMapper.buildFromRawEnv(envCtx);
         env.serverLayer = envCtx.serverLayer;
-        const resolvedText = CobaltTemplateCore.evaluate(text, env);
-        return resolvedText;
+        return CobaltTemplateCore.evaluate(text, env);
     } catch (error) {
         console.error(`\n[COBALT SYNTAX ENGINE: ФАТАЛЬНЫЙ СБОЙ КОМПИЛЯЦИИ]`, error);
         return text;
     }
 };
 
-module.exports = { resolveTemplateVariables, initAegisSyntaxEngine };
+module.exports = { resolveTemplateVariables, initAegisSyntaxEngine, getMacroCatalog };

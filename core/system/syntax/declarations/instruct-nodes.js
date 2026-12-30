@@ -1,4 +1,4 @@
-// ФАЙЛ: server/syntax/declarations/instruct-nodes.js
+// ФАЙЛ: core/system/syntax/declarations/instruct-nodes.js
 const { CobaltRegistry, CobaltCategory } = require('../core/CobaltRegistry.js');
 
 function registerInstructNodes() {
@@ -11,37 +11,40 @@ function registerInstructNodes() {
         CobaltRegistry.registerNode(primary, {
             category,
             description,
+            example: `{{${primary}}}`,
             aliases: aliases.length > 0 ? aliases : undefined,
             handler: ({ env }) => getValueFn(env) || '',
         });
     }
 
-    registerSimple(['instructStoryStringPrefix'], env => getInst(env).story_string_prefix, 'Instruct story string prefix.');
-    registerSimple(['instructStoryStringSuffix'], env => getInst(env).story_string_suffix, 'Instruct story string suffix.');
+    registerSimple(['instructStoryStringPrefix'], env => getInst(env).story_string_prefix, 'Префикс строки истории из настроек instruct.');
+    registerSimple(['instructStoryStringSuffix'], env => getInst(env).story_string_suffix, 'Суффикс строки истории из настроек instruct.');
 
-    registerSimple(['instructUserPrefix', 'instructInput'], env => getInst(env).input_sequence, 'Instruct input / user prefix sequence.');
-    registerSimple(['instructUserSuffix'], env => getInst(env).input_suffix, 'Instruct input / user suffix sequence.');
+    registerSimple(['instructUserPrefix', 'instructInput'], env => getInst(env).input_sequence, 'Префикс реплики пользователя.');
+    registerSimple(['instructUserSuffix'], env => getInst(env).input_suffix, 'Суффикс реплики пользователя.');
 
-    registerSimple(['instructAssistantPrefix', 'instructOutput'], env => getInst(env).output_sequence, 'Instruct output / assistant prefix sequence.');
-    registerSimple(['instructAssistantSuffix', 'instructSeparator'], env => getInst(env).output_suffix, 'Instruct output / assistant suffix sequence.');
+    registerSimple(['instructAssistantPrefix', 'instructOutput'], env => getInst(env).output_sequence, 'Префикс ответа ассистента.');
+    registerSimple(['instructAssistantSuffix', 'instructSeparator'], env => getInst(env).output_suffix, 'Суффикс ответа ассистента.');
 
-    registerSimple(['instructSystemPrefix'], env => getInst(env).system_sequence, 'Instruct system prefix sequence.');
-    registerSimple(['instructSystemSuffix'], env => getInst(env).system_suffix, 'Instruct system suffix sequence.');
+    registerSimple(['instructSystemPrefix'], env => getInst(env).system_sequence, 'Префикс системного блока.');
+    registerSimple(['instructSystemSuffix'], env => getInst(env).system_suffix, 'Суффикс системного блока.');
 
-    registerSimple(['instructFirstAssistantPrefix', 'instructFirstOutputPrefix'], env => getInst(env).first_output_sequence || getInst(env).output_sequence, 'Instruct first assistant prefix.');
-    registerSimple(['instructLastAssistantPrefix', 'instructLastOutputPrefix'], env => getInst(env).last_output_sequence || getInst(env).output_sequence, 'Instruct last assistant prefix.');
+    registerSimple(['instructFirstAssistantPrefix', 'instructFirstOutputPrefix'], env => getInst(env).first_output_sequence || getInst(env).output_sequence, 'Префикс первого ответа ассистента.');
+    registerSimple(['instructLastAssistantPrefix', 'instructLastOutputPrefix'], env => getInst(env).last_output_sequence || getInst(env).output_sequence, 'Префикс последнего ответа ассистента.');
 
-    registerSimple(['instructStop'], env => getInst(env).stop_sequence, 'Instruct stop sequence.');
-    registerSimple(['instructUserFiller'], env => getInst(env).user_alignment_message, 'Instruct user alignment filler.');
-    registerSimple(['instructSystemInstructionPrefix'], env => getInst(env).last_system_sequence, 'Instruct system instruction prefix.');
+    registerSimple(['instructStop'], env => getInst(env).stop_sequence, 'Стоп-последовательность режима instruct.');
+    registerSimple(['instructUserFiller'], env => getInst(env).user_alignment_message, 'Служебное сообщение выравнивания роли пользователя.');
+    registerSimple(['instructSystemInstructionPrefix'], env => getInst(env).last_system_sequence, 'Префикс завершающей системной инструкции.');
 
-    registerSimple(['instructFirstUserPrefix', 'instructFirstInput'], env => getInst(env).first_input_sequence || getInst(env).input_sequence, 'Instruct first user prefix.');
-    registerSimple(['instructLastUserPrefix', 'instructLastInput'], env => getInst(env).last_input_sequence || getInst(env).input_sequence, 'Instruct last user prefix.');
+    registerSimple(['instructFirstUserPrefix', 'instructFirstInput'], env => getInst(env).first_input_sequence || getInst(env).input_sequence, 'Префикс первого сообщения пользователя.');
+    registerSimple(['instructLastUserPrefix', 'instructLastInput'], env => getInst(env).last_input_sequence || getInst(env).input_sequence, 'Префикс последнего сообщения пользователя.');
 
-    registerSimple(['defaultSystemPrompt', 'instructSystem', 'instructSystemPrompt'], env => getSys(env).content, 'Default system prompt.');
+    registerSimple(['defaultSystemPrompt', 'instructSystem', 'instructSystemPrompt'], env => getSys(env).content, 'Системный промпт по умолчанию.');
 
     CobaltRegistry.registerNode('systemPrompt', {
         category: CobaltCategory.PROMPTS,
+        description: 'Активный системный промпт с учётом приоритета карточки персонажа.',
+        example: '{{systemPrompt}}',
         handler: ({ env }) => {
             const preferCharPrompt = env.serverLayer?.sysConfig?.prefer_character_prompt;
             if (preferCharPrompt && env.character?.charPrompt) {
@@ -52,8 +55,8 @@ function registerInstructNodes() {
     });
 
     const getCtx = (env) => env.serverLayer?.sysConfig?.context || {};
-    registerSimple(['exampleSeparator', 'chatSeparator'], env => getCtx(env).example_separator, 'Separator between examples.');
-    registerSimple(['chatStart'], env => getCtx(env).chat_start, 'Chat start marker.');
+    registerSimple(['exampleSeparator', 'chatSeparator'], env => getCtx(env).example_separator, 'Разделитель между примерами диалогов.');
+    registerSimple(['chatStart'], env => getCtx(env).chat_start, 'Маркер начала истории чата.');
 }
 
 module.exports = { registerInstructNodes };

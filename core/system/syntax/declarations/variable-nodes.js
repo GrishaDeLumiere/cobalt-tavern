@@ -1,4 +1,4 @@
-// ФАЙЛ: server/syntax/declarations/variable-nodes.js
+// ФАЙЛ: core/system/syntax/declarations/variable-nodes.js
 const { CobaltRegistry, CobaltCategory, CobaltValueType } = require('../core/CobaltRegistry.js');
 
 class VariableStore {
@@ -48,30 +48,40 @@ function registerVariableNodes() {
     // LOCAL VARIABLES
     CobaltRegistry.registerNode('setvar', {
         category: CobaltCategory.VARIABLE,
-        unnamedArgs: [{ name: 'name', type: CobaltValueType.STRING }, { name: 'value', type: [CobaltValueType.STRING, CobaltValueType.NUMBER] }],
-        handler: ({ env, unnamedArgs: [name, value] }) => { getVars(env, 'local').set(name, value); return ''; },
+        description: 'Записывает значение в локальную переменную (пустой вывод).',
+        example: '{{setvar::mood::calm}}',
+        unnamedArgs: [{ name: 'name', type: CobaltValueType.STRING }, { name: 'value', optional: true, defaultValue: '', type: [CobaltValueType.STRING, CobaltValueType.NUMBER] }],
+        handler: ({ env, unnamedArgs: [name, value = ''] }) => { getVars(env, 'local').set(name, value ?? ''); return ''; },
     });
 
     CobaltRegistry.registerNode('addvar', {
         category: CobaltCategory.VARIABLE,
-        unnamedArgs: [{ name: 'name', type: CobaltValueType.STRING }, { name: 'value', type: [CobaltValueType.STRING, CobaltValueType.NUMBER] }],
-        handler: ({ env, unnamedArgs: [name, value] }) => { getVars(env, 'local').add(name, value); return ''; },
+        description: 'Прибавляет число или дописывает строку к локальной переменной.',
+        example: '{{addvar::score::5}}',
+        unnamedArgs: [{ name: 'name', type: CobaltValueType.STRING }, { name: 'value', optional: true, defaultValue: '', type: [CobaltValueType.STRING, CobaltValueType.NUMBER] }],
+        handler: ({ env, unnamedArgs: [name, value = ''] }) => { getVars(env, 'local').add(name, value ?? ''); return ''; },
     });
 
     CobaltRegistry.registerNode('incvar', {
         category: CobaltCategory.VARIABLE,
+        description: 'Увеличивает локальную переменную на 1 и возвращает результат.',
+        example: '{{incvar::turn}}',
         unnamedArgs: [{ name: 'name', type: CobaltValueType.STRING }],
         handler: ({ env, unnamedArgs: [name], normalize }) => normalize(getVars(env, 'local').inc(name)),
     });
 
     CobaltRegistry.registerNode('decvar', {
         category: CobaltCategory.VARIABLE,
+        description: 'Уменьшает локальную переменную на 1 и возвращает результат.',
+        example: '{{decvar::ammo}}',
         unnamedArgs: [{ name: 'name', type: CobaltValueType.STRING }],
         handler: ({ env, unnamedArgs: [name], normalize }) => normalize(getVars(env, 'local').dec(name)),
     });
 
     CobaltRegistry.registerNode('getvar', {
         category: CobaltCategory.VARIABLE,
+        description: 'Читает значение локальной переменной.',
+        example: '{{getvar::mood}}',
         unnamedArgs: [{ name: 'name', type: CobaltValueType.STRING }],
         handler: ({ env, unnamedArgs: [name], normalize }) => normalize(getVars(env, 'local').get(name)),
     });
@@ -79,6 +89,8 @@ function registerVariableNodes() {
     CobaltRegistry.registerNode('hasvar', {
         aliases: [{ alias: 'varexists' }],
         category: CobaltCategory.VARIABLE,
+        description: 'Проверяет существование локальной переменной (true/false).',
+        example: '{{hasvar::mood}}',
         unnamedArgs: [{ name: 'name', type: CobaltValueType.STRING }],
         handler: ({ env, unnamedArgs: [name] }) => getVars(env, 'local').has(name) ? 'true' : 'false',
     });
@@ -86,6 +98,8 @@ function registerVariableNodes() {
     CobaltRegistry.registerNode('deletevar', {
         aliases: [{ alias: 'flushvar' }],
         category: CobaltCategory.VARIABLE,
+        description: 'Удаляет локальную переменную.',
+        example: '{{deletevar::mood}}',
         unnamedArgs: [{ name: 'name', type: CobaltValueType.STRING }],
         handler: ({ env, unnamedArgs: [name] }) => { getVars(env, 'local').del(name); return ''; },
     });
@@ -93,6 +107,8 @@ function registerVariableNodes() {
     CobaltRegistry.registerNode('setvarkey', {
         aliases: [{ alias: 'setvarindex' }],
         category: CobaltCategory.VARIABLE,
+        description: 'Записывает элемент по ключу/индексу в JSON внутри локальной переменной.',
+        example: '{{setvarkey::stats::hp::100}}',
         unnamedArgs: [{ name: 'name', type: CobaltValueType.STRING }, { name: 'key', type: [CobaltValueType.STRING, CobaltValueType.NUMBER] }, { name: 'value', type: [CobaltValueType.STRING, CobaltValueType.NUMBER] }],
         handler: ({ env, unnamedArgs: [name, key, value] }) => { getVars(env, 'local').set(name, value, { index: key }); return ''; },
     });
@@ -100,6 +116,8 @@ function registerVariableNodes() {
     CobaltRegistry.registerNode('getvarkey', {
         aliases: [{ alias: 'getvarindex' }],
         category: CobaltCategory.VARIABLE,
+        description: 'Читает элемент по ключу/индексу из JSON внутри локальной переменной.',
+        example: '{{getvarkey::stats::hp}}',
         unnamedArgs: [{ name: 'name', type: CobaltValueType.STRING }, { name: 'key', type: [CobaltValueType.STRING, CobaltValueType.NUMBER] }],
         handler: ({ env, unnamedArgs: [name, key], normalize }) => normalize(getVars(env, 'local').get(name, { index: key })),
     });
@@ -107,30 +125,40 @@ function registerVariableNodes() {
     // GLOBAL VARIABLES
     CobaltRegistry.registerNode('setglobalvar', {
         category: CobaltCategory.VARIABLE,
-        unnamedArgs: [{ name: 'name', type: CobaltValueType.STRING }, { name: 'value', type: [CobaltValueType.STRING, CobaltValueType.NUMBER] }],
-        handler: ({ env, unnamedArgs: [name, value] }) => { getVars(env, 'global').set(name, value); return ''; },
+        description: 'Записывает значение в глобальную переменную (пустой вывод).',
+        example: '{{setglobalvar::era::winter}}',
+        unnamedArgs: [{ name: 'name', type: CobaltValueType.STRING }, { name: 'value', optional: true, defaultValue: '', type: [CobaltValueType.STRING, CobaltValueType.NUMBER] }],
+        handler: ({ env, unnamedArgs: [name, value = ''] }) => { getVars(env, 'global').set(name, value ?? ''); return ''; },
     });
 
     CobaltRegistry.registerNode('addglobalvar', {
         category: CobaltCategory.VARIABLE,
-        unnamedArgs: [{ name: 'name', type: CobaltValueType.STRING }, { name: 'value', type: [CobaltValueType.STRING, CobaltValueType.NUMBER] }],
-        handler: ({ env, unnamedArgs: [name, value] }) => { getVars(env, 'global').add(name, value); return ''; },
+        description: 'Прибавляет число или дописывает строку к глобальной переменной.',
+        example: '{{addglobalvar::day::1}}',
+        unnamedArgs: [{ name: 'name', type: CobaltValueType.STRING }, { name: 'value', optional: true, defaultValue: '', type: [CobaltValueType.STRING, CobaltValueType.NUMBER] }],
+        handler: ({ env, unnamedArgs: [name, value = ''] }) => { getVars(env, 'global').add(name, value ?? ''); return ''; },
     });
 
     CobaltRegistry.registerNode('incglobalvar', {
         category: CobaltCategory.VARIABLE,
+        description: 'Увеличивает глобальную переменную на 1 и возвращает результат.',
+        example: '{{incglobalvar::day}}',
         unnamedArgs: [{ name: 'name', type: CobaltValueType.STRING }],
         handler: ({ env, unnamedArgs: [name], normalize }) => normalize(getVars(env, 'global').inc(name)),
     });
 
     CobaltRegistry.registerNode('decglobalvar', {
         category: CobaltCategory.VARIABLE,
+        description: 'Уменьшает глобальную переменную на 1 и возвращает результат.',
+        example: '{{decglobalvar::charges}}',
         unnamedArgs: [{ name: 'name', type: CobaltValueType.STRING }],
         handler: ({ env, unnamedArgs: [name], normalize }) => normalize(getVars(env, 'global').dec(name)),
     });
 
     CobaltRegistry.registerNode('getglobalvar', {
         category: CobaltCategory.VARIABLE,
+        description: 'Читает значение глобальной переменной.',
+        example: '{{getglobalvar::era}}',
         unnamedArgs: [{ name: 'name', type: CobaltValueType.STRING }],
         handler: ({ env, unnamedArgs: [name], normalize }) => normalize(getVars(env, 'global').get(name)),
     });
@@ -138,6 +166,8 @@ function registerVariableNodes() {
     CobaltRegistry.registerNode('hasglobalvar', {
         aliases: [{ alias: 'globalvarexists' }],
         category: CobaltCategory.VARIABLE,
+        description: 'Проверяет существование глобальной переменной (true/false).',
+        example: '{{hasglobalvar::era}}',
         unnamedArgs: [{ name: 'name', type: CobaltValueType.STRING }],
         handler: ({ env, unnamedArgs: [name] }) => getVars(env, 'global').has(name) ? 'true' : 'false',
     });
@@ -145,6 +175,8 @@ function registerVariableNodes() {
     CobaltRegistry.registerNode('deleteglobalvar', {
         aliases: [{ alias: 'flushglobalvar' }],
         category: CobaltCategory.VARIABLE,
+        description: 'Удаляет глобальную переменную.',
+        example: '{{deleteglobalvar::era}}',
         unnamedArgs: [{ name: 'name', type: CobaltValueType.STRING }],
         handler: ({ env, unnamedArgs: [name] }) => { getVars(env, 'global').del(name); return ''; },
     });
@@ -152,6 +184,8 @@ function registerVariableNodes() {
     CobaltRegistry.registerNode('setglobalvarkey', {
         aliases: [{ alias: 'setglobalvarindex' }],
         category: CobaltCategory.VARIABLE,
+        description: 'Записывает элемент по ключу/индексу в JSON внутри глобальной переменной.',
+        example: '{{setglobalvarkey::world::weather::rain}}',
         unnamedArgs: [{ name: 'name', type: CobaltValueType.STRING }, { name: 'key', type: [CobaltValueType.STRING, CobaltValueType.NUMBER] }, { name: 'value', type: [CobaltValueType.STRING, CobaltValueType.NUMBER] }],
         handler: ({ env, unnamedArgs: [name, key, value] }) => { getVars(env, 'global').set(name, value, { index: key }); return ''; },
     });
@@ -159,6 +193,8 @@ function registerVariableNodes() {
     CobaltRegistry.registerNode('getglobalvarkey', {
         aliases: [{ alias: 'getglobalvarindex' }],
         category: CobaltCategory.VARIABLE,
+        description: 'Читает элемент по ключу/индексу из JSON внутри глобальной переменной.',
+        example: '{{getglobalvarkey::world::weather}}',
         unnamedArgs: [{ name: 'name', type: CobaltValueType.STRING }, { name: 'key', type: [CobaltValueType.STRING, CobaltValueType.NUMBER] }],
         handler: ({ env, unnamedArgs: [name, key], normalize }) => normalize(getVars(env, 'global').get(name, { index: key })),
     });
